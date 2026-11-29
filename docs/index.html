@@ -562,6 +562,34 @@ body{margin:0}
   .foot-row .spacer{flex-basis:100%;height:0}
 }
 
+
+/* ============ 更新日志 ============ */
+.log-list{display:grid;gap:14px}
+.log-item{
+  display:grid;grid-template-columns:150px 1fr;gap:22px;
+  background:var(--surface-container-low);border:1px solid var(--outline-variant);
+  border-radius:var(--radius-md);padding:20px 24px;
+  transition:background .2s ease,border-color .2s ease;
+}
+.log-item:hover{background:var(--surface-container);border-color:var(--primary)}
+.log-ver{
+  font-family:"JetBrains Mono",Consolas,monospace;font-size:17px;font-weight:700;
+  color:var(--primary);letter-spacing:.01em;
+}
+.log-ver span{
+  display:inline-block;margin-top:6px;font-family:inherit;font-size:11px;font-weight:600;
+  color:var(--on-primary-container);background:var(--primary-container);
+  padding:3px 9px;border-radius:8px;letter-spacing:0;
+}
+.log-body p{margin:0 0 8px;color:var(--on-surface-variant);font-size:14px;line-height:1.7}
+.log-body p:last-child{margin-bottom:0}
+.log-body b{color:var(--on-surface);font-weight:600}
+.log-fixed{color:var(--on-surface-variant);opacity:.85}
+@media(max-width:600px){
+  .log-item{grid-template-columns:1fr;gap:10px;padding:16px}
+  .log-ver{font-size:15px}
+}
+
 </style>
 </head>
 <body>
@@ -572,6 +600,7 @@ body{margin:0}
     <a href="#features" class="hide-m">特点</a>
     <a href="#shots" class="hide-m">截图</a>
     <a href="#install">安装</a>
+    <a href="#changelog" class="hide-m">更新</a>
     <a href="#faq" class="hide-m">常见问题</a>
     <div class="spacer"></div>
     <button class="theme-toggle" aria-label="切换主题">☀</button>
@@ -804,6 +833,49 @@ body{margin:0}
         <p>GPL-3.0。源码在 <a href="https://github.com/ZPW38/wearbook" style="color:var(--accent)">GitHub</a>。</p>
       </div>
     </details>
+  </section>
+
+
+  <!-- 更新日志 -->
+  <section id="changelog">
+    <h2>更新日志</h2>
+    <p class="sub">只列最近几版。每条写清改了什么、为什么改，完整的在 <a href="https://github.com/ZPW38/wearbook/blob/main/CHANGELOG.md" style="color:var(--accent)">CHANGELOG.md</a>。</p>
+    <div class="log-list">
+
+      <div class="log-item">
+        <div class="log-ver">v1.11.5 <span>内置朗读版</span></div>
+        <div class="log-body">
+          <p><b>内置离线朗读</b>：eSpeak NG 精简版打包进 APK，只保留中英文数据。手表出厂没装任何 TTS 也能听书；朗读时念到哪行亮哪行。</p>
+          <p><b>引擎可切</b>：设置里选自动 / 内置 / 系统，选系统后能挑讯飞、Google 等已装引擎。</p>
+          <p><b>两个包</b>：TTS 版约 4 MB，标准版约 1.2 MB，签名相同可互相覆盖。</p>
+          <p class="log-fixed">修复：关朗读关不掉（引擎没真停、音频缓冲继续放）；高亮和字没对齐；整页一个句号导致高亮不推进；朗读设置页嵌套滚动崩溃。</p>
+        </div>
+      </div>
+
+      <div class="log-item">
+        <div class="log-ver">v1.11.4</div>
+        <div class="log-body">
+          <p><b>自动翻页倒计时环</b>：贴着屏幕边缘走一圈，抬眼就知道还有多久翻页。圆屏画同心圆弧，方屏画圆角矩形。</p>
+          <p><b>朗读逐句播放</b>：按句号 / 问号切句，念完一句接下一句，不再整页一口气念断。</p>
+          <p class="log-fixed">改进：滚动模式自动翻页一次滚少一点；圆屏正文边距按圆弧算；状态栏百分比和时间挪到中轴。</p>
+        </div>
+      </div>
+
+      <div class="log-item">
+        <div class="log-ver">v1.11.3</div>
+        <div class="log-body">
+          <p class="log-fixed">修复：滚动模式翻页必崩（LazyColumn key 写成了带转义的字面量，每条 key 都相同）。这次是必现问题，建议尽快升级。</p>
+        </div>
+      </div>
+
+      <div class="log-item">
+        <div class="log-ver">v1.11.2</div>
+        <div class="log-body">
+          <p class="log-fixed">修复：翻页后立刻杀进程会丢这一翻 —— 翻页进度落盘从 500ms 防抖缩到 120ms。</p>
+        </div>
+      </div>
+
+    </div>
   </section>
 
 </main>
