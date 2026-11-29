@@ -72,11 +72,9 @@ header{
   font-weight:600;font-size:20px;letter-spacing:.02em;color:var(--on-surface);
   display:flex;align-items:center;gap:0;margin-right:22px;
 }
-.logo::before{
-  content:"W";display:grid;place-items:center;
-  width:32px;height:32px;border-radius:9px;margin-right:10px;flex:0 0 auto;
-  background:var(--primary-container);color:var(--on-primary-container);
-  font-size:16px;font-weight:700;
+.logo-icon{
+  width:34px;height:34px;border-radius:10px;margin-right:10px;flex:0 0 auto;
+  display:block;
 }
 .logo span{color:var(--primary)}
 .nav a{
@@ -466,7 +464,7 @@ body[data-theme="light"] .watch-square{background:linear-gradient(145deg,#E8ECEF
 
 <header>
   <div class="wrap nav">
-    <div class="logo">腕上<span>书</span></div>
+    <div class="logo"><img class="logo-icon" src="shots/app-icon.png" alt="腕上书图标">腕上<span>书</span></div>
     <a href="#features" class="hide-m">特点</a>
     <a href="#shots" class="hide-m">截图</a>
     <a href="#install">安装</a>
