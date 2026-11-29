@@ -409,6 +409,7 @@ fun ReaderScreen(
         // 朗读时正在念的那一行（全书行号，-1 = 不高亮）
         var speakLine by remember { mutableIntStateOf(-1) }
         val highlightColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+        val highlightArgb = highlightColor.toArgb()
 
         /**
          * 把当前章读到哪儿记下来（段号 + 段内偏移）。
@@ -530,9 +531,17 @@ fun ReaderScreen(
                 hasNextChapter = chapterIdx < chapters.size - 1,
                 onNextChapter = { gotoChapter(chapterIdx + 1) },
                 onImageTap = { zoomImage = it },
-                bottomInset = statusH,
+                /*
+                 * 方屏状态栏在底部占一行，滚动内容要让开它。
+                 * 用 statusH * 1.6 而不是 statusH：contentPadding 只是"内容结束后多留这么长"，
+                 * 但滚动时最后几行仍会滑到那块区域上方 —— 留够一整个行高外加余量才真的不压字。
+                 * 圆屏状态栏已移到中轴，不需要再让。
+                 */
+                bottomInset = if (settings.roundScreen) 0f else statusH * 1.6f,
                 chapterKey = chapterIdx,
                 roundInset = if (settings.roundScreen) with(density) { roundVPadDp.dp.toPx() } else 0f,
+                speakLine = speakLine,
+                highlightArgb = highlightColor.toArgb(),
                 pendingScrollLine = pendingScrollLine,
                 onScrollApplied = { pendingScrollLine = null }
             )
@@ -560,6 +569,16 @@ fun ReaderScreen(
                         }
                         val x = if (i == page.start && !ln.paraStart) 0f else ln.indent
                         val lastOfPara = (i + 1 >= lines.size) || lines[i + 1].paraStart
+                        // 朗读高亮：正在念的这一行铺一层淡主色
+                        if (i == speakLine && highlightArgb != 0) {
+                            val top = padY + y - paint.fontMetrics.ascent
+                            val bg = android.graphics.Paint().apply { color = highlightArgb }
+                            canvas.drawRoundRect(
+                                padX - 4.dp.toPx(), top - 2.dp.toPx(),
+                                padX + textW + 4.dp.toPx(), top + lineHeightPx,
+                                6.dp.toPx(), 6.dp.toPx(), bg
+                            )
+                        }
                         drawLine(canvas, paint, ln.text, padX + x, padY + y, textW, justify && !lastOfPara)
                         y += lineHeightPx
                     }
@@ -819,8 +838,8 @@ fun ReaderScreen(
                 leftMs = autoLeftMs,
                 totalMs = autoTotalMs,
                 round = settings.roundScreen,
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.80f),
-                trackColor = textColor.copy(alpha = 0.10f)
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = textColor.copy(alpha = 0.16f)
             )
         }
 
@@ -1147,6 +1166,10 @@ private fun ScrollBody(
     chapterKey: Int = 0,
     /** 圆屏上下弧带高度（px）；>0 时滚动窗口要避开它 */
     roundInset: Float = 0f,
+    /** 朗读正在念的行号（全书行号）；-1 = 不高亮 */
+    speakLine: Int = -1,
+    /** 高亮底色 ARGB；0 = 不高亮 */
+    highlightArgb: Int = 0,
     /** 待滚动到的目标行号（布局完成后执行一次） */
     pendingScrollLine: Int? = null,
     /** 滚完回调，用来清掉 pending */
@@ -1196,11 +1219,26 @@ private fun ScrollBody(
      * 这里给 Box 加一层垂直 padding，把可滚动窗口真正压到两条弧带之间。
      */
     // 圆屏时上下都要让出状态栏的高度；方屏只让底部那条状态栏
-    val safeV = with(density) { roundInset.toDp() }
+    /*
+     * 可见区域要真正避开上下两条"状态栏带"。
+     *
+     * contentPadding 只管"内容结束后多留一截"—— 滚动到中间时最后一行照样贴着屏底，
+     * 于是文字和底部时间叠在一起（方屏实测）。所以这里给 Box 本身加 padding，
+     * 把可滚动窗口压进两条带之间。
+     *
+     * 圆屏：上下都让（状态栏在中轴，上下各一条弧带）
+     * 方屏：只让底部（状态栏在底部一行）
+     */
+    val safeTopPad = with(density) { roundInset.toDp() }
+    val safeBottomPad = with(density) { (bottomInset * 0.55f).toDp() }
 
     Box(
         Modifier.fillMaxSize()
-            .then(if (safeV > 0.dp) Modifier.padding(vertical = safeV) else Modifier)
+            .then(
+                if (safeTopPad > 0.dp || safeBottomPad > 0.dp)
+                    Modifier.padding(top = safeTopPad, bottom = safeBottomPad)
+                else Modifier
+            )
             .pointerInput(tapPaging) {
             // 命中测试：图片所在整行（左右到版心边缘）+ 8dp 容差都算点中。
             // 滚动模式下要先把屏幕坐标换算到「第几块的第几行」：用可见项的偏移，
@@ -1286,6 +1324,16 @@ private fun ScrollBody(
                                     }
                                     val x = if (ln.paraStart) ln.indent else 0f
                                     val lastOfPara = (gi + 1 >= lines.size) || lines[gi + 1].paraStart
+                                    // 朗读高亮：正在念的这一行铺一层淡主色
+                                    if (gi == speakLine && highlightArgb != 0) {
+                                        val top = y - paint.fontMetrics.ascent
+                                        val bg = android.graphics.Paint().apply { color = highlightArgb }
+                                        canvas.drawRoundRect(
+                                            padX - 4.dp.toPx(), top - 2.dp.toPx(),
+                                            padX + textW + 4.dp.toPx(), top + lineHeightPx,
+                                            6.dp.toPx(), 6.dp.toPx(), bg
+                                        )
+                                    }
                                     drawLine(canvas, paint, ln.text, padX + x, y, textW, justify && !lastOfPara)
                                     y += lineHeightPx
                                 }
@@ -1589,7 +1637,9 @@ private fun AutoPageRing(
     if (totalMs <= 0L) return
     val progress = (leftMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
     Canvas(Modifier.fillMaxSize()) {
-        val stroke = 2.5.dp.toPx()
+        // 线宽 3.5dp：太细在表盘上几乎看不见（2.5dp 实测只剩一条淡影）
+        val stroke = 3.5.dp.toPx()
+        val trackStroke = 1.5.dp.toPx()
         val inset = stroke / 2f + 1.dp.toPx()
         val w = size.width
         val h = size.height
@@ -1603,7 +1653,8 @@ private fun AutoPageRing(
             val topLeft = androidx.compose.ui.geometry.Offset((w - d) / 2f, (h - d) / 2f)
             val arcSize = androidx.compose.ui.geometry.Size(d, d)
             drawArc(color = trackColor, startAngle = -90f, sweepAngle = 360f,
-                useCenter = false, topLeft = topLeft, size = arcSize, style = style)
+                useCenter = false, topLeft = topLeft, size = arcSize,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(trackStroke))
             drawArc(color = color, startAngle = -90f, sweepAngle = 360f * progress,
                 useCenter = false, topLeft = topLeft, size = arcSize, style = style)
         } else {
@@ -1617,7 +1668,8 @@ private fun AutoPageRing(
                     )
                 )
             }
-            drawPath(path, trackColor, style = style)
+            drawPath(path, trackColor,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(trackStroke))
             val pm = androidx.compose.ui.graphics.PathMeasure().apply { setPath(path, false) }
             val seg = androidx.compose.ui.graphics.Path()
             pm.getSegment(0f, pm.length * progress, seg, true)

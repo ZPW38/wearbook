@@ -26,6 +26,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -419,6 +422,19 @@ class MainActivity : ComponentActivity() {
             val cfg = LocalConfiguration.current
             val shortSideDp = minOf(cfg.screenWidthDp, cfg.screenHeightDp).toFloat()
             val circleInset = CircleSafeArea.ofDp(shortSideDp)
+
+            /*
+             * 刘海屏 / 挖孔屏适配（手机上装这个 app 时会遇到）。
+             *
+             * 我们用了 WindowCompat.setDecorFitsSystemWindows(window, false)，
+             * 界面会铺满整块屏、包括状态栏和刘海区域 —— 不处理的话，
+             * 顶部的标题、返回按钮会被刘海或状态栏压住。
+             *
+             * 这里统一取 safeDrawing（= 系统栏 + 刘海 + IME 的综合安全区），
+             * 只补四边，不改变内容自己的排版逻辑。
+             * 手表上没有刘海、也没有系统栏，这几个值都是 0，等同于不加。
+             */
+            val safeInsets = WindowInsets.safeDrawing.asPaddingValues()
             // settings.rev 让"改了动态取色开关"能触发重组（settings 本身不是 Compose 状态）
             @Suppress("UNUSED_EXPRESSION")
             settings.rev
@@ -451,6 +467,8 @@ class MainActivity : ComponentActivity() {
                                 bottom = circleInset.bottom
                             ) else Modifier
                         )
+                        // 刘海 / 状态栏安全区：手表上这几个值都是 0，手机上才起作用
+                        .padding(safeInsets)
                 ) {
                     AnimatedContent(
                         targetState = screen,
