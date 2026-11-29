@@ -301,6 +301,165 @@ footer a{color:var(--on-surface-variant);text-decoration:none;transition:color .
 footer a:hover{color:var(--primary)}
 .foot-row{display:flex;gap:24px;flex-wrap:wrap;align-items:center}
 .foot-row .spacer{flex:1}
+/* ============ 下载卡片（可复制） ============ */
+.dl-card{
+  position:relative;overflow:hidden;
+  background:linear-gradient(135deg,var(--surface-container-high),var(--surface-container));
+  border:1px solid var(--outline-variant);
+  border-radius:var(--radius-lg);padding:6px;margin-bottom:26px;
+  box-shadow:var(--e1);
+}
+.dl-card::before{
+  content:"";position:absolute;inset:0;
+  background:radial-gradient(circle at 85% 20%,rgba(0,105,110,.16),transparent 55%);
+  pointer-events:none;
+}
+.dl-row{
+  position:relative;display:flex;align-items:center;gap:18px;
+  padding:22px 22px 18px;flex-wrap:wrap;
+}
+.dl-badge{
+  flex:0 0 auto;width:52px;height:52px;border-radius:16px;
+  background:var(--primary-container);color:var(--on-primary-container);
+  display:grid;place-items:center;font-size:24px;
+}
+.dl-text{flex:1;min-width:180px}
+.dl-text b{display:block;font-size:18px;font-weight:600;margin-bottom:3px}
+.dl-text span{display:block;font-size:13.5px;color:var(--on-surface-variant)}
+.dl-code{
+  position:relative;display:flex;align-items:center;gap:12px;
+  margin:0 22px 20px;padding:14px 16px;
+  background:var(--surface-container-lowest);
+  border:1px dashed var(--outline);border-radius:var(--radius-md);
+  cursor:pointer;transition:border-color .2s ease,background .2s ease;
+  user-select:none;
+}
+.dl-code:hover{border-color:var(--primary);background:var(--surface-container-low)}
+.dl-code-label{font-size:12px;color:var(--on-surface-variant);letter-spacing:.06em;text-transform:uppercase}
+.dl-code-value{
+  font-family:"JetBrains Mono",Consolas,monospace;font-size:22px;font-weight:700;
+  color:var(--primary);letter-spacing:.16em;flex:1;
+}
+.dl-copy{
+  display:flex;align-items:center;gap:7px;
+  background:var(--primary-container);color:var(--on-primary-container);
+  border:0;border-radius:18px;padding:9px 15px;font-size:13px;font-weight:600;
+  cursor:pointer;transition:background .18s ease,transform .15s ease;
+}
+.dl-copy:hover{background:var(--primary);color:var(--on-primary)}
+.dl-copy:active{transform:scale(.96)}
+.dl-copy svg{width:16px;height:16px;fill:currentColor}
+
+/* ============ Toast ============ */
+.toast{
+  position:fixed;left:50%;bottom:40px;transform:translate(-50%,24px);
+  background:var(--inverse-surface);color:var(--inverse-on-surface);
+  padding:14px 24px;border-radius:20px;font-size:14px;font-weight:500;
+  box-shadow:var(--e3);opacity:0;pointer-events:none;z-index:200;
+  transition:opacity .25s ease,transform .25s cubic-bezier(.2,.8,.2,1);
+  display:flex;align-items:center;gap:10px;
+}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.toast::before{content:"✓";color:var(--primary);font-weight:700;font-size:17px}
+
+/* ============ 滚动渐入 ============ */
+.reveal{opacity:0;transform:translateY(22px);transition:opacity .6s ease,transform .6s cubic-bezier(.2,.8,.2,1)}
+.reveal.in{opacity:1;transform:none}
+@media (prefers-reduced-motion:reduce){.reveal{opacity:1;transform:none}}
+
+/* ============ 截图灯箱 ============ */
+.shot{cursor:zoom-in}
+.lightbox{
+  position:fixed;inset:0;z-index:300;background:rgba(2,8,10,.92);
+  display:none;align-items:center;justify-content:center;padding:32px;
+  backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+}
+.lightbox.open{display:flex;animation:fade .2s ease}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+.lightbox img{
+  max-width:min(92vw,900px);max-height:88vh;object-fit:contain;
+  border-radius:var(--radius-md);box-shadow:var(--e3);
+}
+.lightbox .close{
+  position:absolute;top:24px;right:28px;
+  width:44px;height:44px;border-radius:50%;border:0;
+  background:var(--surface-container-high);color:var(--on-surface);
+  font-size:24px;cursor:pointer;display:grid;place-items:center;
+}
+.lightbox .cap{
+  position:absolute;bottom:26px;left:50%;transform:translateX(-50%);
+  color:var(--on-surface-variant);font-size:13px;white-space:nowrap;
+}
+
+/* ============ M3 点击波纹 ============ */
+.ripple{position:relative;overflow:hidden}
+.ripple::after{
+  content:"";position:absolute;inset:0;border-radius:inherit;
+  background:radial-gradient(circle at var(--rx,50%) var(--ry,50%),rgba(255,255,255,.28),transparent 60%);
+  opacity:0;transition:opacity .5s ease;pointer-events:none;
+}
+.ripple:active::after{opacity:1;transition:opacity 0s}
+
+/* ============ 主题切换按钮 ============ */
+.theme-toggle{
+  width:38px;height:38px;border-radius:50%;border:1px solid var(--outline-variant);
+  background:var(--surface-container-high);color:var(--primary);
+  cursor:pointer;display:grid;place-items:center;font-size:17px;
+  transition:background .18s ease,transform .3s ease;
+}
+.theme-toggle:hover{background:var(--surface-container-highest)}
+.theme-toggle:active{transform:rotate(40deg)}
+
+/* ============ 亮色主题 ============ */
+body[data-theme="light"]{
+  --primary:#006B70;
+  --on-primary:#FFFFFF;
+  --primary-container:#AEE2E6;
+  --on-primary-container:#002022;
+  --secondary:#4A6369;
+  --surface:#FDFCFF;
+  --surface-dim:#DCDAE3;
+  --surface-bright:#FDFCFF;
+  --surface-container-lowest:#FFFFFF;
+  --surface-container-low:#F7F5FA;
+  --surface-container:#F1EFF4;
+  --surface-container-high:#EAE8EF;
+  --surface-container-highest:#E3E1E9;
+  --on-surface:#1A1C1E;
+  --on-surface-variant:#44474E;
+  --outline:#74777F;
+  --outline-variant:#C4C6D0;
+  --inverse-surface:#303033;
+  --inverse-on-surface:#F5F5F7;
+  --error:#B3261E;
+  --error-container:#F9DEDC;
+  --header-bg:rgba(253,252,255,.88);
+  --hero-glow:rgba(0,107,112,.12);
+}
+body[data-theme="dark"]{--header-bg:rgba(10,16,17,.86);--hero-glow:rgba(0,105,110,.28)}
+header{background:var(--header-bg,rgba(10,16,17,.86))}
+.hero-art::before{background:radial-gradient(circle,var(--hero-glow,rgba(0,105,110,.28)),transparent 70%)}
+body[data-theme="light"] .watch{background:linear-gradient(145deg,#E8ECEF,#BFC7CA)}
+body[data-theme="light"] .watch::after{background:#8C9598}
+body[data-theme="light"] .warn{background:#F9DEDC;border-color:#B3261E}
+body[data-theme="light"] .warn b{color:#8C1D18}
+body[data-theme="light"] .btn-primary:hover{background:#00595E}
+body[data-theme="light"] .ripple::after{background:radial-gradient(circle,rgba(0,0,0,.12),transparent 60%)}
+
+/* 手动一点的小细节 */
+.dl-hint{font-size:12px;color:var(--on-surface-variant);opacity:.8;margin-top:2px}
+.dl-hint kbd{
+  background:var(--surface-container-highest);border:1px solid var(--outline-variant);
+  border-bottom-width:2px;border-radius:5px;padding:1px 5px;font-size:11px;
+  font-family:inherit;color:var(--on-surface);
+}
+
+
+/* 手表截图用圆角矩形边框，不套圆形表盘 */
+.watch-square{border-radius:26%;background:linear-gradient(145deg,#1E2627,#0B1011);padding:10px}
+.watch-square img{border-radius:20%;object-fit:cover}
+.watch-square::after{display:none}
+body[data-theme="light"] .watch-square{background:linear-gradient(145deg,#E8ECEF,#BFC7CA)}
 </style>
 </head>
 <body>
@@ -313,6 +472,7 @@ footer a:hover{color:var(--primary)}
     <a href="#install">安装</a>
     <a href="#faq" class="hide-m">常见问题</a>
     <div class="spacer"></div>
+    <button class="theme-toggle" aria-label="切换主题">☀</button>
     <a class="btn-sm" href="https://wwbnz.lanzouc.com/b00wo2f51g">下载</a>
   </div>
 </header>
@@ -322,25 +482,40 @@ footer a:hover{color:var(--primary)}
   <!-- 首屏 -->
   <div class="hero">
     <div>
-      <div class="eyebrow">WearBook · 安卓手表阅读器</div>
+      <div class="eyebrow">给手表做的阅读器</div>
       <h1>抬起手腕<br>就能接着<em>读</em></h1>
       <p class="lead">
-        一个专为小屏幕重做的阅读器 —— 纯原生 Compose 绘制，跑在手表上，装得进、跑得动。
-        支持 TXT / EPUB / MOBI / AZW·AZW3 / HTML，含正文插图、漫画模式与<strong>内置离线朗读</strong>。
+        把书塞进表里，抬手读两行。屏幕小、内存小、系统还拦着本地文件，这些都在代码里绕开了。
+        TXT / EPUB / MOBI / AZW 都能翻，插图、漫画照看。朗读引擎也在包里，不靠系统装。
       </p>
       <div class="cta">
-        <a class="btn btn-primary" href="https://wwbnz.lanzouc.com/b00wo2f51g">
+        <a class="btn btn-primary" href="https://wwbnz.lanzouc.com/b00wo2f51g"
+           data-copy="https://wwbnz.lanzouc.com/b00wo2f51g">
           下载 APK
         </a>
         <a class="btn btn-ghost" href="https://github.com/ZPW38/wearbook">查看源码</a>
       </div>
       <p class="meta">
         最新 <code>v1.11.5</code> · 约 4 MB（含朗读引擎）· Android 7.0+ · GPL-3.0 · 离线运行，不收集任何数据
-       <p class="meta">蓝奏云下载提取码：<code>3luk</code></p>
-      </p>
+       </p>
+       <div class="dl-card ripple">
+         <div class="dl-row">
+           <div class="dl-badge">↓</div>
+           <div class="dl-text">
+             <b>挑一个就行</b>
+             <span>想要能念的选 TTS（4 MB），只要小的选标准版（1.2 MB）。签名一样，换着装不丢东西。</span>
+              <div class="dl-hint">点一下提取码就复制好了</div>
+           </div>
+         </div>
+         <div class="dl-code" data-copy="3luk" title="点一下复制提取码">
+           <span class="dl-code-label">蓝奏云提取码</span>
+           <span class="dl-code-value">3luk</span>
+           <span class="dl-copy"><svg viewBox="0 0 24 24"><path d="M16 1H4a2 2 0 0 0-2 2v14h2V3h12V1zm3 4H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H8V7h11v14z"/></svg>复制</span>
+         </div>
+       </div>
     </div>
     <div class="hero-art">
-      <div class="watch">
+      <div class="watch watch-square">
         <img src="shots/watch-reading-round.png" alt="阅读界面">
       </div>
     </div>
@@ -350,33 +525,33 @@ footer a:hover{color:var(--primary)}
   <div class="stats">
     <div class="stat"><b>4 MB</b><span>安装包（含朗读）</span></div>
     <div class="stat"><b>5</b><span>支持格式</span></div>
-    <div class="stat"><b>0</b><span>收集的数据</span></div>
+    <div class="stat"><b>0</b><span>上传的隐私</span></div>
     <div class="stat"><b>69</b><span>单元测试</span></div>
   </div>
 
   <!-- 特点 -->
   <section id="features">
-    <h2>为什么专门做个手表版</h2>
+    <h2>手表不是缩小的手机</h2>
     <p class="sub">
-      手机上的阅读器直接丢进手表，会撞上三件事：屏幕只有 320×360、堆内存只有 96 MB、
-      系统还拦着本地文件。这个项目就是逐个把这三件事解决掉。
+      320×360 的屏、96 MB 内存、连个文件选择器都是空的。手机那套直接搬过来必卡，
+      所以从排版到导书，整个重做了一遍。
     </p>
     <div class="grid">
       <div class="card">
         <h3><span class="ic">▤</span>为圆屏重做排版</h3>
-        <p>安全边距按短边等比推算（上下 7%、左右 2.8%），不是写死 10dp —— 否则标题和状态栏正好被弧线咬掉。</p>
+        <p>圆表的边是弧的，字不能贴着边排。边距按短边算，标题和状态栏才不会被切掉一角。</p>
       </div>
       <div class="card">
         <h3><span class="ic">◷</span>续读精确到字</h3>
-        <p>进度记的是「第几章的哪一段的第几个字」，不是页码。改字号、换屏幕都不跳页，进程被杀也不丢。</p>
+        <p>记住的是「第几章第几段第几个字」，不是第几页。字号随便调，进程被杀回来还在原处。</p>
       </div>
       <div class="card">
         <h3><span class="ic">◉</span>内置离线朗读</h3>
-        <p>引擎直接塞进 App 里，中英文两套数据，不指望系统装没装。有些手表出厂就没带朗读引擎，装这个照样能听书。</p>
+        <p>有些表出厂压根没朗读引擎，点朗读就是没声。这个把引擎打包在自己里头，中英文都有，装上就能听。</p>
       </div>
       <div class="card">
         <h3><span class="ic">▤</span>逐句高亮</h3>
-        <p>念到哪行就亮哪行，跟着一句句往前走。不会出现整页读完了高亮还赖在第一行。</p>
+        <p>念到哪行亮哪行。整页读完，高亮不会还赖在第一行。</p>
       </div>
       <div class="card">
         <h3><span class="ic">⇄</span>引擎可切换</h3>
@@ -384,7 +559,7 @@ footer a:hover{color:var(--primary)}
       </div>
       <div class="card">
         <h3><span class="ic">▦</span>漫画模式</h3>
-        <p>一屏一张整页图，点右侧翻页、双击放大。自动识别「几乎全是图」的书，图文混排的走手动入口。</p>
+        <p>漫画一屏一张，点右边翻、双击放大。全是图的书自己认出来，图文混排的你在设置里开一下。</p>
       </div>
       <div class="card">
         <h3><span class="ic">↙</span>六条导书路径</h3>
@@ -422,7 +597,7 @@ footer a:hover{color:var(--primary)}
   <!-- 安装 -->
   <section id="install">
     <h2>安装</h2>
-<p class="sub">从 <a href="https://wwbnz.lanzouc.com/b00wo2f51g" style="color:var(--accent)">蓝奏云</a> 下载 APK（提取码 <code>3luk</code>），里面有两个包：TTS 版和标准版。也可从 <a href="https://github.com/ZPW38/wearbook/releases" style="color:var(--accent)">Releases</a> 下载。</p>
+<p class="sub">去 <a href="https://wwbnz.lanzouc.com/b00wo2f51g" style="color:var(--accent)">蓝奏云</a> 下，提取码 <code>3luk</code>（上面那张卡点一下就能复制）。两个包都在里面，随便挑。也可以走 <a href="https://github.com/ZPW38/wearbook/releases" style="color:var(--accent)">Releases</a>。</p>
 
     <div class="warn">
       <b>⚠ 从旧版本升级：必须先卸载</b>
@@ -472,7 +647,7 @@ footer a:hover{color:var(--primary)}
       <summary>手表上看不到我的电子书文件</summary>
       <div class="body">
         <p>Android 11+ 只允许应用看到音乐、图片这类媒体文件，epub / txt 会被系统过滤掉。手表更麻烦：Wear OS 的系统设置里根本没有「所有文件访问」这个开关，系统文件选择器也是个空壳。</p>
-        <p>所以请用 <strong>「专属文件夹」</strong>：把书放进应用的专属目录（数据线连电脑或用手机端工具传），那个目录任何系统都允许读写。<strong>「手机传书」</strong> 是更省事的方式。</p>
+        <p>所以请用<strong>「专属文件夹」</strong>：把书放进应用的专属目录（数据线连电脑或用手机端工具传），那个目录任何系统都允许读写。<strong>「手机传书」</strong> 是更省事的方式。</p>
       </div>
     </details>
 
@@ -540,5 +715,139 @@ footer a:hover{color:var(--primary)}
   </div>
 </footer>
 
+<script>
+// 腕上书官网的小互动：复制、灯箱、滚动渐入、主题切换、波纹
+(function () {
+  'use strict';
+
+  // ---------- Toast ----------
+  var toast = document.createElement('div');
+  toast.className = 'toast';
+  document.body.appendChild(toast);
+  var toastTimer;
+  function showToast(msg) {
+    toast.textContent = msg;
+    toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toast.classList.remove('show'); }, 2000);
+  }
+
+  // ---------- 复制 ----------
+  function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      return navigator.clipboard.writeText(text);
+    }
+    // file:// 或老浏览器兜底
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); } catch (e) {}
+    document.body.removeChild(ta);
+    return Promise.resolve();
+  }
+
+  // 提取码整条可点复制
+  var codeRow = document.querySelector('.dl-code');
+  if (codeRow) {
+    codeRow.addEventListener('click', function () {
+      var val = codeRow.getAttribute('data-copy') || '';
+      copyText(val).then(function () { showToast('提取码已复制：' + val); });
+    });
+  }
+  // 其它标注 data-copy 的元素（下载链接）
+  Array.prototype.forEach.call(document.querySelectorAll('[data-copy]'), function (el) {
+    if (el === codeRow) return;
+    el.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      copyText(el.getAttribute('data-copy')).then(function () { showToast('链接已复制，去浏览器打开'); });
+    });
+  });
+
+  // ---------- 截图灯箱 ----------
+  var lb = document.createElement('div');
+  lb.className = 'lightbox';
+  lb.innerHTML = '<button class="close" aria-label="关闭">×</button><img alt=""><div class="cap"></div>';
+  document.body.appendChild(lb);
+  var lbImg = lb.querySelector('img');
+  var lbCap = lb.querySelector('.cap');
+  Array.prototype.forEach.call(document.querySelectorAll('.shot img'), function (img) {
+    img.closest('.shot').addEventListener('click', function () {
+      lbImg.src = img.src;
+      lbCap.textContent = img.alt || '';
+      lb.classList.add('open');
+      document.body.style.overflow = 'hidden';
+    });
+  });
+  function closeLb() { lb.classList.remove('open'); document.body.style.overflow = ''; }
+  lb.querySelector('.close').addEventListener('click', closeLb);
+  lb.addEventListener('click', function (e) { if (e.target === lb || e.target === lbImg) closeLb(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeLb(); });
+
+  // ---------- 滚动渐入 ----------
+  var revealEls = document.querySelectorAll('.card, .stat, .step, .shot, details, .dl-card');
+  Array.prototype.forEach.call(revealEls, function (el) { el.classList.add('reveal'); });
+  if ('IntersectionObserver' in window) {
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) {
+        if (en.isIntersecting) {
+          en.target.classList.add('in');
+          io.unobserve(en.target);
+        }
+      });
+    }, { threshold: 0.08, rootMargin: '0px 0px -40px 0px' });
+    Array.prototype.forEach.call(revealEls, function (el) { io.observe(el); });
+  } else {
+    Array.prototype.forEach.call(revealEls, function (el) { el.classList.add('in'); });
+  }
+
+  // ---------- 主题切换 ----------
+  var saved = null;
+  try { saved = localStorage.getItem('wearbook-theme'); } catch (e) {}
+  if (saved === 'light' || saved === 'dark') {
+    document.body.setAttribute('data-theme', saved);
+  } else {
+    document.body.setAttribute('data-theme', 'dark');
+  }
+  var toggle = document.querySelector('.theme-toggle');
+  if (toggle) {
+    function syncIcon() {
+      var dark = document.body.getAttribute('data-theme') === 'dark';
+      toggle.textContent = dark ? '☀' : '☾';
+      toggle.setAttribute('aria-label', dark ? '切换到亮色' : '切换到暗色');
+    }
+    syncIcon();
+    toggle.addEventListener('click', function () {
+      var next = document.body.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      document.body.setAttribute('data-theme', next);
+      try { localStorage.setItem('wearbook-theme', next); } catch (e) {}
+      syncIcon();
+      showToast(next === 'light' ? '亮色主题' : '暗色主题');
+    });
+  }
+
+  // ---------- 波纹 ----------
+  document.addEventListener('pointerdown', function (e) {
+    var el = e.target.closest('.btn, .btn-sm, .dl-copy, .stat, .shot, .theme-toggle');
+    if (!el) return;
+    var r = el.getBoundingClientRect();
+    el.style.setProperty('--rx', ((e.clientX - r.left) / r.width * 100) + '%');
+    el.style.setProperty('--ry', ((e.clientY - r.top) / r.height * 100) + '%');
+  });
+
+  // ---------- 顶部滚动进度 ----------
+  var bar = document.createElement('div');
+  bar.style.cssText = 'position:fixed;top:0;left:0;height:3px;width:0;z-index:99;' +
+    'background:linear-gradient(90deg,var(--primary),#9DE1E6);transition:width .08s linear';
+  document.body.appendChild(bar);
+  window.addEventListener('scroll', function () {
+    var h = document.documentElement.scrollHeight - window.innerHeight;
+    bar.style.width = (h > 0 ? (window.scrollY / h * 100) : 0) + '%';
+  }, { passive: true });
+})();
+
+</script>
 </body>
 </html>
