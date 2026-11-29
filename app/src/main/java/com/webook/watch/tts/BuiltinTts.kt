@@ -2,6 +2,7 @@ package com.webook.watch.tts
 
 import android.content.Context
 import android.util.Log
+import com.webook.watch.BuildConfig
 import com.reecedunn.espeak.SpeechSynthesis
 import java.io.File
 import java.util.zip.ZipInputStream
@@ -37,6 +38,8 @@ object BuiltinTts {
 
     /** 引擎数据父目录（里面是 espeak-ng-data/），没准备好返回 null。 */
     fun ensureData(context: Context): File? {
+        // lite 版根本没打包引擎 so 和语言数据，连碰都别碰
+        if (!BuildConfig.BUILTIN_TTS) return null
         val engineDir = File(context.filesDir, ENGINE_DIR)
         val dataDir = File(engineDir, DATA_DIR)
         val stamp = File(engineDir, "version")
@@ -84,6 +87,7 @@ object BuiltinTts {
      * @param onDone 一句念完的回调（主线程）
      */
     fun create(context: Context, onDone: () -> Unit): SpeechSynthesis? {
+        if (!BuildConfig.BUILTIN_TTS) return null
         if (!zipReady) {
             if (ensureData(context) == null) return null
             zipReady = true
