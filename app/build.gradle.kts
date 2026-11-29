@@ -131,7 +131,10 @@ android {
         release {
             isMinifyEnabled = true          // R8：去掉未用到的 Compose/图标代码，手表存储更友好
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
             // 有正式 keystore 就直接由 Gradle 签名；没有则留空，产出 unsigned 包交人工处理
             signingConfig = if (releaseKeystore != null && !releaseStorePass.isNullOrBlank()) {
                 signingConfigs.getByName("release")

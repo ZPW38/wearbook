@@ -408,8 +408,10 @@ fun ReaderScreen(
 
         // 朗读时正在念的那一行（全书行号，-1 = 不高亮）
         var speakLine by remember { mutableIntStateOf(-1) }
-        val highlightColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+        val highlightColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)
         val highlightArgb = highlightColor.toArgb()
+        // 左侧那道竖条用不透明主色：淡底 + 实条，才在 OLED 上"看得清"又不过分抢眼
+        val highlightAccentArgb = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f).toArgb()
 
         /**
          * 把当前章读到哪儿记下来（段号 + 段内偏移）。
@@ -542,6 +544,7 @@ fun ReaderScreen(
                 roundInset = if (settings.roundScreen) with(density) { roundVPadDp.dp.toPx() } else 0f,
                 speakLine = speakLine,
                 highlightArgb = highlightColor.toArgb(),
+                highlightAccentArgb = highlightAccentArgb,
                 pendingScrollLine = pendingScrollLine,
                 onScrollApplied = { pendingScrollLine = null }
             )
@@ -569,14 +572,30 @@ fun ReaderScreen(
                         }
                         val x = if (i == page.start && !ln.paraStart) 0f else ln.indent
                         val lastOfPara = (i + 1 >= lines.size) || lines[i + 1].paraStart
-                        // 朗读高亮：正在念的这一行铺一层淡主色
+                        // 朗读高亮：正在念的这一行铺一层主色 + 左侧一道实色竖条
                         if (i == speakLine && highlightArgb != 0) {
-                            val top = padY + y - paint.fontMetrics.ascent
+                            /*
+                             * ⚠️ 上边界的算法错过两次，记住这个：`y` 是**基线**，
+                             * ascent 是负数，所以行顶 = y + ascent。
+                             * 以前写成 `y - ascent`，整块高亮被顶上去约两个 ascent（~38px），
+                             * 看起来就是"高亮框和字没对齐"。
+                             */
+                            val top = padY + y + paint.fontMetrics.ascent
+                            val bottom = top + lineHeightPx
                             val bg = android.graphics.Paint().apply { color = highlightArgb }
                             canvas.drawRoundRect(
-                                padX - 4.dp.toPx(), top - 2.dp.toPx(),
-                                padX + textW + 4.dp.toPx(), top + lineHeightPx,
-                                6.dp.toPx(), 6.dp.toPx(), bg
+                                padX - 6.dp.toPx(), top - 1.dp.toPx(),
+                                padX + textW + 6.dp.toPx(), bottom + 1.dp.toPx(),
+                                7.dp.toPx(), 7.dp.toPx(), bg
+                            )
+                            val accent = android.graphics.Paint().apply {
+                                color = highlightAccentArgb
+                                isAntiAlias = true
+                            }
+                            canvas.drawRoundRect(
+                                padX - 6.dp.toPx(), top - 1.dp.toPx(),
+                                padX - 3.dp.toPx(), bottom + 1.dp.toPx(),
+                                2.dp.toPx(), 2.dp.toPx(), accent
                             )
                         }
                         drawLine(canvas, paint, ln.text, padX + x, padY + y, textW, justify && !lastOfPara)
@@ -739,9 +758,23 @@ fun ReaderScreen(
             speaker.onDone = { if (speaking) goNext() }
             onDispose { speaker.onDone = null; speaker.stop() }
         }
+        // 设置里换了引擎/包名：同步给 Speaker，它会自己重建（旧回调按代际号作废）
+        LaunchedEffect(settings.ttsEngine, settings.ttsPackage, settings.speechRate) {
+            speaker.enginePackage = settings.ttsPackage
+            speaker.engineMode = settings.ttsEngine
+            speaker.rate = settings.speechRate
+        }
         LaunchedEffect(speaking, chapterIdx, pageIdx, pages.size) {
             if (!speaking) {
                 speakLine = -1
+                /*
+                 * ⚠️ 这里必须真的把引擎停掉。
+                 *
+                 * 以前只说 `speakLine = -1; return` —— 「speaking」这个开关只关掉了
+                 * Compose 的循环，声音早就排进音频缓冲里了，于是按钮文字变成「开始朗读」
+                 * 但声音一直在放，再点也关不掉。这就是用户报的「关不掉音频」。
+                 */
+                speaker.stop()
                 return@LaunchedEffect
             }
             /*
@@ -755,23 +788,48 @@ fun ReaderScreen(
             val pageLines = (page.start until page.end).mapNotNull { lines.getOrNull(it) }
             if (pageLines.isEmpty()) return@LaunchedEffect
 
-            // 按句号/问号/叹号/分号切句，保留标点；把行号一并带上用于高亮
+            /*
+             * 切句：先按标点切，**切完再按行拆**。
+             *
+             * ⚠️ 只按标点切有个坑：正文一页四五行的短段落往往只有最后一个句号，
+             * 整页被当成「一句」，于是高亮永远停在第 1 行不动，看起来像坏了。
+             * 按行拆之后每一行都是一个朗读单位，高亮就跟着一行行走。
+             */
             val sentences = mutableListOf<Pair<Int, String>>()
             var buf = StringBuilder()
             var startLine = -1
+            var lineOfStart = 0
+            fun flushAsLines() {
+                if (buf.isBlank()) { startLine = -1; return }
+                val text = buf.toString()
+                val first = if (startLine >= 0) startLine else 0
+                buf = StringBuilder(); startLine = -1
+                // 单行句子（绝大多数）直接一件
+                if (first >= pageLines.size) return
+                val single = pageLines.getOrNull(first)?.text ?: return
+                if (text.length <= single.length) {
+                    sentences.add(first to text)
+                    return
+                }
+                // 跨行句子：每行的原文各算一件，读起来仍连贯通顺（TTS 每行只做轻微停顿）
+                var consumed = 0
+                var li = first
+                for (k in first until pageLines.size) {
+                    if (consumed >= text.length) break
+                    val seg = pageLines[k].text
+                    if (seg.isBlank()) { consumed += seg.length; continue }
+                    sentences.add(k to seg)
+                    consumed += seg.length
+                    li = k + 1
+                }
+            }
             pageLines.forEachIndexed { i, ln ->
                 if (startLine < 0) startLine = i
                 buf.append(ln.text)
                 val t = ln.text.trimEnd()
-                if (t.isNotEmpty() && t.last() in "。！？…；」』") {
-                    sentences.add(startLine to buf.toString())
-                    buf = StringBuilder(); startLine = -1
-                }
+                if (t.isNotEmpty() && t.last() in "。！？…；」』") flushAsLines()
             }
-            if (buf.isNotBlank()) {
-                val li = if (startLine >= 0) startLine else 0
-                sentences.add(li to buf.toString())
-            }
+            flushAsLines()
             if (sentences.isEmpty()) return@LaunchedEffect
 
             for ((li, sentence) in sentences) {
@@ -783,7 +841,7 @@ fun ReaderScreen(
                     speaker.speak(sentence)
                     // 兜底：引擎没回调 onDone 时按句长估算时间，别卡死
                     kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
-                        delay((sentence.length * 190L).coerceIn(1500L, 12000L))
+                        delay((sentence.length * 190L).coerceIn(1200L, 12000L))
                         if (cont.isActive) cont.resumeWith(Result.success(Unit))
                     }
                 }
@@ -891,7 +949,10 @@ fun ReaderScreen(
                     tip = "已加入书签"
                 },
                 onThemeToggle = onThemeToggle,
-                onSpeak = { speaking = !speaking },
+                onSpeak = {
+                    if (speaking) speaker.stop()
+                    speaking = !speaking
+                },
                 onSpeakSettings = { panel = Panel.SPEAK },
                 onTypo = { panel = Panel.TYPO },
                 onOther = { panel = Panel.OTHER },
@@ -1023,8 +1084,14 @@ fun ReaderScreen(
                     settings = settings,
                     speakerAvailable = speaker.available,
                     speaking = speaking,
+                    engineName = speaker.engineName,
+                    engines = remember { speaker.availableEngines() },
                     onMutate = onMutate,
-                    onToggleSpeak = { speaking = !speaking },
+                    onToggleSpeak = {
+                        // 关的时候先真的停引擎，再改状态，两个顺序反了会漏一拍声音
+                        if (speaking) speaker.stop()
+                        speaking = !speaking
+                    },
                     onClose = { panel = Panel.NONE }
                 )
             }
@@ -1170,6 +1237,8 @@ private fun ScrollBody(
     speakLine: Int = -1,
     /** 高亮底色 ARGB；0 = 不高亮 */
     highlightArgb: Int = 0,
+    /** 高亮左侧竖条 ARGB（不透明主色） */
+    highlightAccentArgb: Int = 0,
     /** 待滚动到的目标行号（布局完成后执行一次） */
     pendingScrollLine: Int? = null,
     /** 滚完回调，用来清掉 pending */
@@ -1324,14 +1393,24 @@ private fun ScrollBody(
                                     }
                                     val x = if (ln.paraStart) ln.indent else 0f
                                     val lastOfPara = (gi + 1 >= lines.size) || lines[gi + 1].paraStart
-                                    // 朗读高亮：正在念的这一行铺一层淡主色
+                                    // 朗读高亮：同翻页模式，基线 → 行顶要用 +ascent
                                     if (gi == speakLine && highlightArgb != 0) {
-                                        val top = y - paint.fontMetrics.ascent
+                                        val top = y + paint.fontMetrics.ascent
+                                        val bottom = top + lineHeightPx
                                         val bg = android.graphics.Paint().apply { color = highlightArgb }
                                         canvas.drawRoundRect(
-                                            padX - 4.dp.toPx(), top - 2.dp.toPx(),
-                                            padX + textW + 4.dp.toPx(), top + lineHeightPx,
-                                            6.dp.toPx(), 6.dp.toPx(), bg
+                                            padX - 6.dp.toPx(), top - 1.dp.toPx(),
+                                            padX + textW + 6.dp.toPx(), bottom + 1.dp.toPx(),
+                                            7.dp.toPx(), 7.dp.toPx(), bg
+                                        )
+                                        val accent = android.graphics.Paint().apply {
+                                            color = highlightAccentArgb
+                                            isAntiAlias = true
+                                        }
+                                        canvas.drawRoundRect(
+                                            padX - 6.dp.toPx(), top - 1.dp.toPx(),
+                                            padX - 3.dp.toPx(), bottom + 1.dp.toPx(),
+                                            2.dp.toPx(), 2.dp.toPx(), accent
                                         )
                                     }
                                     drawLine(canvas, paint, ln.text, padX + x, y, textW, justify && !lastOfPara)

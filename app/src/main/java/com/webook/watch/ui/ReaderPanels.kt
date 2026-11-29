@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.webook.watch.data.Bookmark
@@ -616,11 +617,19 @@ fun SpeakPanel(
     settings: Settings,
     speakerAvailable: Boolean,
     speaking: Boolean,
+    /** 当前实际生效的引擎名，显示给用户看 */
+    engineName: String = "",
+    /** 机器上装了哪些 TTS 引擎：包名 -> 显示名 */
+    engines: Map<String, String> = emptyMap(),
     onMutate: (Settings.() -> Unit) -> Unit,
     onToggleSpeak: () -> Unit,
     onClose: () -> Unit
 ) {
     settings.rev    // 订阅设置变化，改完立刻刷新
+    var showEngines by remember { mutableStateOf(false) }
+    // ⚠️ 不要在这里加 verticalScroll：外层 PanelShell 已经套了一层，
+    // 两层的 maxHeight 都是 infinity，Compose 会直接抛
+    // "Vertically scrollable component was measured with an infinity maximum height"。
     Column(Modifier.fillMaxSize()) {
         if (!speakerAvailable) {
             Surface(
@@ -636,6 +645,100 @@ fun SpeakPanel(
                 )
             }
         }
+
+        /* ---------------- 朗读引擎 ---------------- */
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+        ) {
+            Column(Modifier.padding(10.dp)) {
+                Text("朗读引擎", style = MaterialTheme.typography.titleSmall)
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                    listOf(
+                        "auto" to "自动",
+                        "builtin" to "内置",
+                        "system" to "系统"
+                    ).forEach { (v, label) ->
+                        val on = settings.ttsEngine == v
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = if (on) MaterialTheme.colorScheme.secondaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainerHighest,
+                            onClick = { onMutate { ttsEngine = v } },
+                            modifier = Modifier.weight(1f).padding(horizontal = 3.dp)
+                        ) {
+                            Text(
+                                label, style = MaterialTheme.typography.labelSmall,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+                Text(
+                    "正在使用：" + engineName.ifBlank { "—" },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+                // 只在选了「系统」之后才需要指定具体引擎
+                if (settings.ttsEngine == "system") {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        onClick = { showEngines = !showEngines },
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                if (settings.ttsPackage.isBlank()) "系统默认"
+                                else engines[settings.ttsPackage] ?: settings.ttsPackage,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text("▾", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    if (showEngines) {
+                        val opts = listOf("" to "系统默认") + engines.toList()
+                        opts.forEach { (pkg, label) ->
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (settings.ttsPackage == pkg)
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                onClick = {
+                                    onMutate { ttsPackage = pkg }
+                                    showEngines = false
+                                },
+                                modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                            ) {
+                                Text(
+                                    label, style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                        if (engines.isEmpty()) {
+                            Text(
+                                "没检测到已安装的 TTS 引擎",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         SliderRow(
             "朗读语速", settings.speechRate, 0.5f, 1.5f, steps = 9,
             fmt = { String.format(java.util.Locale.ROOT, "%.2f 倍", it) },
