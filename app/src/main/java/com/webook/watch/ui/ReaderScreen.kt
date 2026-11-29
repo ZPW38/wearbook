@@ -267,8 +267,30 @@ fun ReaderScreen(
         val hPx = with(density) { maxHeight.toPx() }
         // 圆屏时正文边距收一点：外层已经按短边留了安全区（上下约 7%、左右约 2.8%），
         // 这里再叠 14dp 会让本来就窄的版面更挤。方屏维持原来的 14/12。
-        val padX = with(density) { (if (settings.roundScreen) 9.dp else 14.dp).toPx() }
-        val padY = with(density) { (if (settings.roundScreen) 8.dp else 12.dp).toPx() }
+        /*
+         * 圆屏左右边距：按圆弧算，但只看**正文实际占的那段高度**。
+         *
+         * 两个坑都踩过：
+         *  1. 固定 9dp —— 靠近上下端的行会跑出圆外；
+         *  2. 从 y=0 算到底 —— y=0 处圆宽为 0，算出内缩 70dp，正文被挤成一列单字。
+         * 正确做法：正文上下各留 28dp（圆端本来该空着），只在这段里取最窄处。
+         */
+        // 圆屏正文的上下留白：上下各一条弧带，状态栏（百分比/时间）就住在那里面
+        val roundVPadDp = 42f
+        val padX = with(density) {
+            if (settings.roundScreen) {
+                val cfg0 = androidx.compose.ui.platform.LocalConfiguration.current
+                val shortDp = minOf(cfg0.screenWidthDp, cfg0.screenHeightDp).toFloat()
+                CircleSafeArea.horizontalInsetAt(
+                    shortDp, roundVPadDp,
+                    (shortDp - roundVPadDp * 2f).coerceAtLeast(1f)
+                ).toPx()
+            } else 14.dp.toPx()
+        }
+        // 正文上边距：圆屏要把顶部那条弧带给状态栏让出来
+        val padY = with(density) {
+            if (settings.roundScreen) roundVPadDp.dp.toPx() else 12.dp.toPx()
+        }
         val textW = wPx - padX * 2
         // 底部状态栏（百分比 / 时间）占掉一行，正文相应让出空间，免得盖住字
         val showBar = settings.showStatusBar && (settings.statusPercent || settings.statusTime)
@@ -380,12 +402,13 @@ fun ReaderScreen(
          */
         var autoTick by remember { mutableIntStateOf(0) }
 
-        // 自动翻页倒计时：剩余毫秒与总时长，用来画底部那颗进度环
+        // 自动翻页倒计时（毫秒）：用于屏幕边缘那圈进度，以及菜单里的读数
         var autoLeftMs by remember { mutableLongStateOf(0L) }
         var autoTotalMs by remember { mutableLongStateOf(0L) }
 
-        // 朗读正在念的那一句所在的行号（-1 = 没有高亮）
+        // 朗读时正在念的那一行（全书行号，-1 = 不高亮）
         var speakLine by remember { mutableIntStateOf(-1) }
+        val highlightColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
 
         /**
          * 把当前章读到哪儿记下来（段号 + 段内偏移）。
@@ -443,7 +466,10 @@ fun ReaderScreen(
                 // 自动接上下一章 —— 否则自动翻页会在章末无声无息地"失灵"（1.0.24 的坑）
                 scope.launch {
                     val chAtStart = chapterIdx      // 记住出发的章，动画结束时要确认还在这一章
-                    scroller.animateScrollBy(hPx * 0.92f, tween(SCROLL_TURN_MS, easing = LinearEasing))
+                    // 自动翻页一次只滚 0.55 屏、手动仍 0.92 屏：
+                    // 自动是陪着读，滚太快会追不上；多留重叠行才好跟
+                    val scrollFrac = if (auto) 0.55f else 0.92f
+                    scroller.animateScrollBy(hPx * scrollFrac, tween(SCROLL_TURN_MS, easing = LinearEasing))
                     // ⚠️ 必须核对 chapterIdx：动画要跑 380ms，这期间用户可能已经点了"下一章"。
                     // 早先没核对，新章（往往很短）立刻就是"滚到底"，于是**一次点击连翻两章**。
                     if (chapterIdx == chAtStart && !scroller.canScrollForward && chAtStart < chapters.size - 1) {
@@ -506,6 +532,7 @@ fun ReaderScreen(
                 onImageTap = { zoomImage = it },
                 bottomInset = statusH,
                 chapterKey = chapterIdx,
+                roundInset = if (settings.roundScreen) with(density) { roundVPadDp.dp.toPx() } else 0f,
                 pendingScrollLine = pendingScrollLine,
                 onScrollApplied = { pendingScrollLine = null }
             )
@@ -632,33 +659,58 @@ fun ReaderScreen(
         }
         if (showBar) {
             val statusFontSp = (settings.fontSizeOf(dark) * 0.7f).sp
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, bottom = 4.dp, top = 1.dp),
-                horizontalArrangement = when {
-                    settings.statusPercent && settings.statusTime -> Arrangement.SpaceBetween
-                    settings.statusPercent -> Arrangement.Start
-                    else -> Arrangement.End
-                },
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            if (settings.roundScreen) {
+                /*
+                 * 圆屏：百分比在顶部、时间在底部，都压在垂直中轴线上。
+                 * 圆的最宽处就在中轴，短文本放这儿最省地方，也不会被弧线切掉。
+                 * 上下各留 26dp —— 那个高度圆的可用宽度还有 ~128dp，足够。
+                 */
+                val vPad = 26.dp
                 if (settings.statusPercent) {
                     Text(
-                        text = "${(fracNow * 100).roundToInt()}%",
+                        text = (fracNow * 100).roundToInt().toString() + "%",
                         color = textColor.copy(alpha = 0.55f),
-                        fontSize = statusFontSp,
-                        maxLines = 1
+                        fontSize = statusFontSp, maxLines = 1,
+                        modifier = Modifier.align(Alignment.TopCenter).padding(top = vPad)
                     )
                 }
                 if (settings.statusTime) {
                     Text(
                         text = clock,
                         color = textColor.copy(alpha = 0.55f),
-                        fontSize = statusFontSp,
-                        maxLines = 1
+                        fontSize = statusFontSp, maxLines = 1,
+                        // 底部时间比顶部百分比更贴边：正文下边界在 42dp 处，
+                        // 时间放到 8dp 就落在弧带的"外侧"，不会和最后一行挤在一起
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)
                     )
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 4.dp, top = 1.dp),
+                    horizontalArrangement = when {
+                        settings.statusPercent && settings.statusTime -> Arrangement.SpaceBetween
+                        settings.statusPercent -> Arrangement.Start
+                        else -> Arrangement.End
+                    },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (settings.statusPercent) {
+                        Text(
+                            text = (fracNow * 100).roundToInt().toString() + "%",
+                            color = textColor.copy(alpha = 0.55f),
+                            fontSize = statusFontSp, maxLines = 1
+                        )
+                    }
+                    if (settings.statusTime) {
+                        Text(
+                            text = clock,
+                            color = textColor.copy(alpha = 0.55f),
+                            fontSize = statusFontSp, maxLines = 1
+                        )
+                    }
                 }
             }
         }
@@ -753,6 +805,23 @@ fun ReaderScreen(
         // 提示气泡 3 秒后自动消失
         LaunchedEffect(tip) {
             if (tip != null) { delay(3200); tip = null; settings.readerTipsShown = true }
+        }
+
+        /*
+         * 自动翻页倒计时环：贴着屏幕边缘走一圈。
+         *
+         * 以前只在菜单里显示"自动 Ns"，得点开菜单才看得见 —— 等于没有。
+         * 现在放在阅读界面上，抬眼就知道还有多久翻页。
+         * 圆屏画圆弧、方屏画圆角矩形，各自贴合屏幕形状。
+         */
+        if (autoTotalMs > 0L) {
+            AutoPageRing(
+                leftMs = autoLeftMs,
+                totalMs = autoTotalMs,
+                round = settings.roundScreen,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.80f),
+                trackColor = textColor.copy(alpha = 0.10f)
+            )
         }
 
         // 遮罩层：顶部章节名 + 左侧亮度 + 底部菜单
@@ -1076,6 +1145,8 @@ private fun ScrollBody(
      * 把章号拼进 key，换章时全部 key 都变，列表自然回到顶部。
      */
     chapterKey: Int = 0,
+    /** 圆屏上下弧带高度（px）；>0 时滚动窗口要避开它 */
+    roundInset: Float = 0f,
     /** 待滚动到的目标行号（布局完成后执行一次） */
     pendingScrollLine: Int? = null,
     /** 滚完回调，用来清掉 pending */
@@ -1117,8 +1188,20 @@ private fun ScrollBody(
     val topPad = with(density) { padY.toDp() }
     val bottomPad = with(density) { (padY + bottomInset).toDp() }
 
+    /*
+     * 滚动窗口还要再避开上下两条弧带。
+     *
+     * contentPadding 只管内容的起始/结束留白，**可见区域仍是整个 Box** ——
+     * 滚起来之后文字照样跑到顶部百分比、底部时间底下。
+     * 这里给 Box 加一层垂直 padding，把可滚动窗口真正压到两条弧带之间。
+     */
+    // 圆屏时上下都要让出状态栏的高度；方屏只让底部那条状态栏
+    val safeV = with(density) { roundInset.toDp() }
+
     Box(
-        Modifier.fillMaxSize().pointerInput(tapPaging) {
+        Modifier.fillMaxSize()
+            .then(if (safeV > 0.dp) Modifier.padding(vertical = safeV) else Modifier)
+            .pointerInput(tapPaging) {
             // 命中测试：图片所在整行（左右到版心边缘）+ 8dp 容差都算点中。
             // 滚动模式下要先把屏幕坐标换算到「第几块的第几行」：用可见项的偏移，
             // chunk 的起始行号就是它在全书里的行号。
@@ -1490,6 +1573,59 @@ private fun RowScope.TextIconButton(
         )
     }
 }
+/**
+ * 自动翻页倒计时环：贴着屏幕边缘走一圈。
+ *
+ * 圆屏画同心圆弧，方屏画圆角矩形；只画一条细线（2.5dp），不挡正文。
+ */
+@Composable
+private fun AutoPageRing(
+    leftMs: Long,
+    totalMs: Long,
+    round: Boolean,
+    color: androidx.compose.ui.graphics.Color,
+    trackColor: androidx.compose.ui.graphics.Color
+) {
+    if (totalMs <= 0L) return
+    val progress = (leftMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+    Canvas(Modifier.fillMaxSize()) {
+        val stroke = 2.5.dp.toPx()
+        val inset = stroke / 2f + 1.dp.toPx()
+        val w = size.width
+        val h = size.height
+        val style = androidx.compose.ui.graphics.drawscope.Stroke(
+            stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round
+        )
+
+        if (round) {
+            // 圆形：半径再往里收 2dp —— 表盘可见圆比 450×450 画布略小，贴边画会溢出
+            val d = minOf(w, h) - inset * 2f - 2.dp.toPx() * 2f
+            val topLeft = androidx.compose.ui.geometry.Offset((w - d) / 2f, (h - d) / 2f)
+            val arcSize = androidx.compose.ui.geometry.Size(d, d)
+            drawArc(color = trackColor, startAngle = -90f, sweepAngle = 360f,
+                useCenter = false, topLeft = topLeft, size = arcSize, style = style)
+            drawArc(color = color, startAngle = -90f, sweepAngle = 360f * progress,
+                useCenter = false, topLeft = topLeft, size = arcSize, style = style)
+        } else {
+            // 方屏：圆角矩形，沿周长按进度截取
+            val rr = 22.dp.toPx()
+            val path = androidx.compose.ui.graphics.Path().apply {
+                addRoundRect(
+                    androidx.compose.ui.geometry.RoundRect(
+                        inset, inset, w - inset, h - inset,
+                        androidx.compose.ui.geometry.CornerRadius(rr, rr)
+                    )
+                )
+            }
+            drawPath(path, trackColor, style = style)
+            val pm = androidx.compose.ui.graphics.PathMeasure().apply { setPath(path, false) }
+            val seg = androidx.compose.ui.graphics.Path()
+            pm.getSegment(0f, pm.length * progress, seg, true)
+            drawPath(seg, color, style = style)
+        }
+    }
+}
+
 /**
  * 自动翻页按钮：图标外圈一道 Material 3 进度环。
  *
