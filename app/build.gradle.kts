@@ -109,6 +109,29 @@ android {
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86_64") }
     }
 
+    /*
+     * 两个发行版，共用一份代码、同一个签名，可以互相覆盖安装：
+     *   tts  —— 内置 eSpeak 朗读引擎（约 4MB），手表没装 TTS 也能朗读
+     *   lite —— 不带引擎（约 1.2MB），朗读走系统 TTS
+     *
+     * 用 BuildConfig.BUILTIN_TTS 让代码知道当前是哪一个：lite 版连 JNI 类都不加载，
+     * 免得没 so 还去 System.loadLibrary 直接崩。
+     */
+    flavorDimensions += "engine"
+    productFlavors {
+        create("tts") {
+            dimension = "engine"
+            buildConfigField("boolean", "BUILTIN_TTS", "true")
+        }
+        create("lite") {
+            dimension = "engine"
+            buildConfigField("boolean", "BUILTIN_TTS", "false")
+        }
+    }
+    // 引擎 so 和语言数据只放在 src/tts/ 下，lite flavor 自然不会打包它们。
+    // ⚠️ 不能靠给 lite 指定空的 srcDirs 来"排除"：flavor sourceSet 是**追加**到 main，
+    //    不是替换，main 里有的照样进包（实测 lite 仍是 4MB）。
+
     // ⚠️ signingConfigs 必须写在 buildTypes **之前**：Kotlin DSL 按声明顺序求值，
     // buildTypes 里引用 getByName("release") 时它得已经存在，否则报
     // "SigningConfig with name 'release' not found"。
@@ -131,7 +154,10 @@ android {
         release {
             isMinifyEnabled = true          // R8：去掉未用到的 Compose/图标代码，手表存储更友好
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
             // 有正式 keystore 就直接由 Gradle 签名；没有则留空，产出 unsigned 包交人工处理
             signingConfig = if (releaseKeystore != null && !releaseStorePass.isNullOrBlank()) {
                 signingConfigs.getByName("release")

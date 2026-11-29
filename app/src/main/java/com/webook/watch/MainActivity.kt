@@ -363,6 +363,8 @@ class MainActivity : ComponentActivity() {
         store = LibraryStore(this)
         settings = Settings(this)
         speaker = Speaker(this)
+        speaker.engineMode = settings.ttsEngine
+        speaker.enginePackage = settings.ttsPackage
         speaker.rate = settings.speechRate
         // 首次启动：先进引导页认屏幕，选完才进书架
         if (!settings.firstRunDone) screen = "firstrun"

@@ -3,263 +3,608 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0E1415">
+<meta name="theme-color" content="#0E1415">
 <title>腕上书 · 安卓手表电子书阅读器</title>
-<meta name="description" content="为小屏幕重做的安卓手表电子书阅读器。支持 TXT / EPUB / MOBI / AZW / HTML，1.2 MB，离线运行，不收集任何数据。">
+<meta name="description" content="为小屏幕重做的安卓手表电子书阅读器，内置离线朗读引擎。支持 TXT / EPUB / MOBI / AZW / HTML，约 4 MB，不依赖系统 TTS，不收集任何数据。">
 <meta property="og:title" content="腕上书 · 安卓手表电子书阅读器">
-<meta property="og:description" content="抬起手腕就能接着读。1.2 MB，离线，不收集数据。">
+<meta property="og:description" content="抬起手腕就能接着读。内置朗读，离线，不收集数据。">
 <style>
+/* ============ Material 3 · dark scheme (tonal palette) ============ */
 :root{
   color-scheme: dark;
-  --bg:#0E1415;
-  --bg-soft:#161D1D;
-  --card:#1A2122;
-  --card-hi:#252B2C;
-  --line:#3F4949;
-  --fg:#DDE4E5;
-  --fg-dim:#9AA5A4;
-  --accent:#80D4DA;
-  --accent-deep:#00696E;
-  --accent-ink:#00363A;
-  --radius:20px;
+  --primary:#80D4DA;
+  --on-primary:#00363A;
+  --primary-container:#00696E;
+  --on-primary-container:#C6F6F8;
+  --secondary:#B0CAD0;
+  --on-secondary:#1B3337;
+  --surface:#0E1415;
+  --surface-dim:#0A1011;
+  --surface-bright:#1A2223;
+  --surface-container-lowest:#05090A;
+  --surface-container-low:#12191A;
+  --surface-container:#161E1F;
+  --surface-container-high:#1D2627;
+  --surface-container-highest:#242E2F;
+  --on-surface:#DDE4E5;
+  --on-surface-variant:#9AA5A4;
+  --outline:#6B7676;
+  --outline-variant:#3F4949;
+  --inverse-surface:#DDE4E5;
+  --inverse-on-surface:#161E1F;
+  --error:#FFB4AB;
+  --error-container:#690005;
+  --radius:28px;
+  --radius-lg:28px;
+  --radius-md:16px;
+  --radius-sm:8px;
+  --e1:0 1px 2px rgba(0,0,0,.3);
+  --e2:0 2px 6px rgba(0,0,0,.32);
+  --e3:0 8px 24px rgba(0,0,0,.42);
 }
 *{box-sizing:border-box}
-/* 防止任何元素把页面撑出横向滚动（长 URL / code / 中英文混排都会） */
 html,body{max-width:100%;overflow-x:hidden}
 img{max-width:100%;height:auto}
 html{scroll-behavior:smooth}
-@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto;* {animation:none!important;transition:none!important}}}
 body{
   margin:0;
-  background:var(--bg);
-  color:var(--fg);
-  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
-  line-height:1.7;
+  background:var(--surface);
+  color:var(--on-surface);
+  font-family:Roboto,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  line-height:1.6;
   -webkit-font-smoothing:antialiased;
+  letter-spacing:.01em;
 }
-.wrap{max-width:1040px;margin:0 auto;padding:0 22px}
+.wrap{max-width:1120px;margin:0 auto;padding:0 24px}
 
-/* ---------- 顶栏 ---------- */
+/* ---------- Top app bar ---------- */
 header{
   position:sticky;top:0;z-index:50;
-  background:rgba(14,20,21,.82);
-  backdrop-filter:blur(14px);
-  border-bottom:1px solid rgba(63,73,73,.5);
+  background:rgba(10,16,17,.86);
+  backdrop-filter:blur(20px);
+  -webkit-backdrop-filter:blur(20px);
+  border-bottom:1px solid var(--outline-variant);
 }
-.nav{display:flex;align-items:center;gap:18px;height:58px}
-.logo{font-weight:700;font-size:16px;letter-spacing:.3px;color:var(--fg)}
-.logo span{color:var(--accent)}
+.nav{display:flex;align-items:center;gap:8px;height:64px}
+.logo{
+  font-weight:600;font-size:20px;letter-spacing:.02em;color:var(--on-surface);
+  display:flex;align-items:center;gap:0;margin-right:22px;
+}
+.logo-icon{
+  width:34px;height:34px;border-radius:10px;margin-right:10px;flex:0 0 auto;
+  display:block;
+}
+.logo span{color:var(--primary)}
 .nav a{
-  color:var(--fg-dim);text-decoration:none;font-size:14px;
-  transition:color .18s ease;
+  color:var(--on-surface-variant);text-decoration:none;font-size:14px;
+  font-weight:500;padding:8px 14px;border-radius:20px;
+  transition:background .18s ease,color .18s ease;
 }
-.nav a:hover{color:var(--accent)}
+.nav a:hover{background:var(--surface-container-high);color:var(--primary)}
 .nav .spacer{flex:1}
 .nav .btn-sm{
-  background:var(--accent);color:var(--accent-ink);
-  padding:8px 16px;border-radius:999px;font-weight:600;font-size:13.5px;
-  transition:transform .15s ease,filter .18s ease;
+  background:var(--primary-container);color:var(--on-primary-container);
+  padding:10px 22px;border-radius:20px;font-weight:600;font-size:14px;
+  letter-spacing:.02em;
+  transition:transform .15s ease,background .18s ease;
 }
-.nav .btn-sm:hover{filter:brightness(1.08);transform:translateY(-1px);color:var(--accent-ink)}
+.nav .btn-sm:hover{background:var(--primary);color:var(--on-primary);transform:translateY(-1px)}
 @media(max-width:600px){.nav a.hide-m{display:none}}
 
-/* ---------- 首屏 ---------- */
+/* ---------- Hero ---------- */
 .hero{
-  display:grid;
-  grid-template-columns:1.15fr .85fr;
-  gap:56px;align-items:center;
-  padding:74px 0 88px;
+  display:grid;grid-template-columns:1.1fr .9fr;gap:56px;align-items:center;
+  padding:88px 0 72px;
 }
 @media(max-width:820px){
-  .hero{grid-template-columns:1fr;gap:40px;padding:48px 0 64px;text-align:center}
+  .hero{grid-template-columns:1fr;gap:44px;padding:56px 0 56px;text-align:center}
   .hero-art{order:-1}
 }
 .eyebrow{
-  display:inline-block;font-size:12.5px;letter-spacing:.16em;text-transform:uppercase;
-  color:var(--accent);margin-bottom:18px;font-weight:600;
+  display:inline-block;font-size:12px;letter-spacing:.14em;text-transform:uppercase;
+  color:var(--primary);margin-bottom:20px;font-weight:600;
+  background:var(--primary-container);color:var(--on-primary-container);
+  padding:6px 14px;border-radius:8px;
 }
 h1{
-  font-size:clamp(30px,5.2vw,46px);
-  line-height:1.22;margin:0 0 18px;font-weight:750;letter-spacing:-.02em;
+  font-size:clamp(34px,5.4vw,52px);
+  line-height:1.18;margin:0 0 22px;font-weight:600;letter-spacing:-.02em;
 }
-h1 em{font-style:normal;color:var(--accent)}
-.lead{font-size:16.5px;color:var(--fg-dim);margin:0 0 30px;max-width:38em}
+h1 em{font-style:normal;color:var(--primary)}
+.lead{font-size:17px;color:var(--on-surface-variant);margin:0 0 34px;max-width:40em;line-height:1.7}
 @media(max-width:820px){.lead{margin-left:auto;margin-right:auto}}
-.cta{display:flex;gap:12px;flex-wrap:wrap}
+.cta{display:flex;gap:14px;flex-wrap:wrap}
 @media(max-width:820px){.cta{justify-content:center}}
 .btn{
-  display:inline-flex;align-items:center;gap:9px;
-  padding:13px 26px;border-radius:999px;font-weight:650;font-size:15px;
-  text-decoration:none;border:1px solid transparent;
-  transition:transform .16s ease,filter .2s ease,background .2s ease;
+  display:inline-flex;align-items:center;justify-content:center;gap:10px;
+  padding:14px 30px;border-radius:20px;font-weight:600;font-size:15px;
+  text-decoration:none;border:1px solid transparent;letter-spacing:.02em;
+  min-height:48px;
+  transition:transform .16s ease,background .2s ease,box-shadow .2s ease;
 }
-.btn-primary{background:var(--accent);color:var(--accent-ink)}
-.btn-primary:hover{filter:brightness(1.09);transform:translateY(-2px)}
-.btn-ghost{background:transparent;color:var(--fg);border-color:var(--line)}
-.btn-ghost:hover{border-color:var(--accent);color:var(--accent);transform:translateY(-2px)}
-.meta{margin-top:22px;font-size:13px;color:var(--fg-dim)}
+.btn-primary{background:var(--primary);color:var(--on-primary);box-shadow:var(--e1)}
+.btn-primary:hover{background:#9DE1E6;transform:translateY(-2px);box-shadow:var(--e2)}
+.btn-ghost{background:var(--surface-container-high);color:var(--primary);border-color:var(--outline-variant)}
+.btn-ghost:hover{background:var(--surface-container-highest);transform:translateY(-2px);box-shadow:var(--e1)}
+.meta{margin-top:24px;font-size:13px;color:var(--on-surface-variant)}
 .meta code{
-  background:var(--card-hi);padding:2px 7px;border-radius:6px;
-  font-size:12.5px;color:var(--accent);
+  background:var(--surface-container-high);padding:3px 8px;border-radius:6px;
+  font-size:12.5px;color:var(--primary);
   word-break:break-word;
 }
-/* 所有 code 都可能含长路径，一律允许断开 */
-code{overflow-wrap:anywhere}
+code{overflow-wrap:anywhere;font-family:"JetBrains Mono",Consolas,monospace}
 
-/* 首屏：手表外框 */
-.hero-art{display:flex;justify-content:center;align-items:center;gap:18px}
+/* ---------- Hero watch ---------- */
+.hero-art{display:flex;justify-content:center;align-items:center;gap:18px;position:relative}
+.hero-art::before{
+  content:"";position:absolute;width:320px;height:320px;border-radius:50%;
+  background:radial-gradient(circle,rgba(0,105,110,.28),transparent 70%);
+  filter:blur(12px);z-index:-1;
+}
 .watch{
   position:relative;
-  width:190px;aspect-ratio:1;
+  width:206px;aspect-ratio:1;
   border-radius:50%;
   background:linear-gradient(145deg,#2A3233,#121818);
-  padding:11px;
-  box-shadow:0 22px 52px rgba(0,0,0,.62),inset 0 0 0 1px rgba(255,255,255,.07);
-  /* 表冠画在外框之外，用 margin 给它留出位置，而不是让子元素/伪元素撑宽自己 */
+  padding:12px;
+  box-shadow:var(--e3),inset 0 0 0 1px rgba(255,255,255,.08);
   margin-right:8px;
 }
 .watch img{
   width:100%;height:100%;
-  /* ⚠️ 不能用 border-radius:50%：320×360 是**矩形**截图，
-     强行椭圆裁会把四角（标题、状态栏、返回箭头）切掉 —— 本项目在封面图上踩过这个坑。
-     用较大的圆角（≈26%）既像圆表，又保住全部内容。 */
-  border-radius:26%;
-  object-fit:cover;display:block;
+  border-radius:26%;object-fit:cover;display:block;
 }
 .watch::after{
   content:"";position:absolute;right:-7px;top:50%;transform:translateY(-50%);
-  width:5px;height:26px;border-radius:3px;background:#3A4444;
+  width:5px;height:28px;border-radius:3px;background:#3A4444;
   pointer-events:none;
 }
 
-/* ---------- 数据条 ---------- */
+/* ---------- Stat tiles ---------- */
 .stats{
-  display:grid;grid-template-columns:repeat(4,1fr);gap:1px;
-  background:var(--line);border:1px solid var(--line);
-  border-radius:var(--radius);overflow:hidden;margin-bottom:84px;
+  display:grid;grid-template-columns:repeat(4,1fr);gap:14px;
+  margin-bottom:88px;
 }
 @media(max-width:700px){.stats{grid-template-columns:repeat(2,1fr)}}
-.stat{background:var(--bg-soft);padding:24px 18px;text-align:center}
-.stat b{display:block;font-size:25px;font-weight:750;color:var(--accent);letter-spacing:-.01em}
-.stat span{font-size:12.5px;color:var(--fg-dim)}
+.stat{
+  background:var(--surface-container-low);
+  border:1px solid var(--outline-variant);
+  border-radius:var(--radius-md);
+  padding:26px 18px;text-align:center;
+  transition:background .2s ease,transform .2s ease,box-shadow .2s ease;
+}
+.stat:hover{background:var(--surface-container-high);transform:translateY(-3px);box-shadow:var(--e2)}
+.stat b{display:block;font-size:28px;font-weight:600;color:var(--primary);letter-spacing:-.02em;margin-bottom:4px}
+.stat span{font-size:13px;color:var(--on-surface-variant);font-weight:500}
 
-/* ---------- 区块 ---------- */
-section{padding:0 0 84px}
+/* ---------- Sections ---------- */
+section{padding:0 0 88px}
 h2{
-  font-size:clamp(22px,3.2vw,29px);margin:0 0 12px;
-  font-weight:730;letter-spacing:-.015em;
+  font-size:clamp(24px,3.4vw,32px);margin:0 0 14px;
+  font-weight:600;letter-spacing:-.02em;
 }
-.sub{color:var(--fg-dim);font-size:15px;margin:0 0 34px;max-width:44em}
+.sub{color:var(--on-surface-variant);font-size:15.5px;margin:0 0 38px;max-width:46em;line-height:1.7}
 
-.grid{display:grid;gap:14px;grid-template-columns:repeat(3,1fr)}
-@media(max-width:820px){.grid{grid-template-columns:1fr 1fr}}
-@media(max-width:560px){.grid{grid-template-columns:1fr}}
+/* ---------- Feature cards ---------- */
+.grid{display:grid;gap:16px;grid-template-columns:repeat(3,1fr)}
+@media(max-width:900px){.grid{grid-template-columns:1fr 1fr}}
+@media(max-width:600px){.grid{grid-template-columns:1fr}}
 .card{
-  background:var(--card);border:1px solid rgba(63,73,73,.42);
-  border-radius:var(--radius);padding:22px 20px;
-  transition:transform .18s ease,border-color .2s ease,background .2s ease;
+  background:var(--surface-container-low);
+  border:1px solid var(--outline-variant);
+  border-radius:var(--radius-lg);padding:26px 24px;
+  transition:transform .2s ease,border-color .2s ease,background .2s ease,box-shadow .2s ease;
 }
-.card:hover{transform:translateY(-3px);border-color:rgba(128,212,218,.42);background:var(--card-hi)}
-.card h3{margin:0 0 8px;font-size:15.5px;font-weight:680;display:flex;align-items:center;gap:8px}
-.card h3 .ic{color:var(--accent);font-size:17px;line-height:1}
-.card p{margin:0;color:var(--fg-dim);font-size:14px}
+.card:hover{
+  transform:translateY(-4px);
+  background:var(--surface-container-high);
+  border-color:var(--primary);
+  box-shadow:var(--e2);
+}
+.card .ic{
+  display:grid;place-items:center;width:42px;height:42px;
+  border-radius:12px;background:var(--primary-container);color:var(--on-primary-container);
+  font-size:20px;line-height:1;margin-bottom:18px;
+}
+.card h3{margin:0 0 10px;font-size:16px;font-weight:600;color:var(--on-surface)}
+.card p{margin:0;color:var(--on-surface-variant);font-size:14px;line-height:1.65}
 
-/* ---------- 截图 ---------- */
+/* ---------- Screenshots ---------- */
 .shots{
-  /* 改成可换行的 flex：宽屏一排全部可见，窄屏自动折行，
-     比横向滚动条更好用（滚动区在截图/手机里很容易看不出有更多图）。 */
-  display:flex;flex-wrap:wrap;gap:16px;padding:6px 2px 18px;
-  justify-content:flex-start;
-  /* ⚠️ 必须显式对齐到顶部：flex 默认 align-items:stretch，
-     会把 320×360 的手表图和 1080×2400 的手机图拉成同一高度 ——
-     结果是手表方图下方出现一大片空白。 */
-  align-items:flex-start;
+  display:flex;flex-wrap:wrap;gap:18px;padding:8px 2px 20px;
+  justify-content:flex-start;align-items:flex-start;
 }
-.shots::-webkit-scrollbar{height:8px}
-.shots::-webkit-scrollbar-thumb{background:var(--line);border-radius:4px}
-.shots::-webkit-scrollbar-track{background:transparent}
 .shot{
   flex:0 0 auto;scroll-snap-align:start;
-  border-radius:16px;overflow:hidden;
-  border:1px solid rgba(63,73,73,.5);
-  background:var(--card);
-  transition:transform .18s ease,border-color .2s ease;
-  /* 每张图各自按内容高度，互不拉伸 */
-  align-self:flex-start;
-  line-height:0;          /* 去掉 inline 图下方的基线空隙 */
-  height:auto;
+  border-radius:var(--radius-md);overflow:hidden;
+  border:1px solid var(--outline-variant);
+  background:var(--surface-container-low);
+  box-shadow:var(--e1);
+  transition:transform .2s ease,border-color .2s ease,box-shadow .2s ease;
+  align-self:flex-start;line-height:0;height:auto;
 }
-.shot:hover{transform:translateY(-3px);border-color:rgba(128,212,218,.45)}
-.shot.w img{width:168px;height:auto;display:block}
-.shot.p img{width:148px;height:auto;display:block}
+.shot:hover{transform:translateY(-4px);border-color:var(--primary);box-shadow:var(--e2)}
+.shot.w img{width:180px;height:auto;display:block}
+.shot.p img{width:158px;height:auto;display:block}
 
-/* ---------- 安装步骤 ---------- */
-.steps{counter-reset:s;display:grid;gap:12px}
+/* ---------- Install steps ---------- */
+.steps{counter-reset:s;display:grid;gap:14px}
 .step{
-  display:flex;gap:16px;align-items:flex-start;
-  background:var(--card);border:1px solid rgba(63,73,73,.42);
-  border-radius:16px;padding:18px 20px;
+  display:flex;gap:18px;align-items:flex-start;
+  background:var(--surface-container-low);
+  border:1px solid var(--outline-variant);
+  border-radius:var(--radius-md);padding:20px 24px;
+  transition:background .2s ease;
 }
+.step:hover{background:var(--surface-container)}
 .step::before{
   counter-increment:s;content:counter(s);
-  flex:0 0 30px;height:30px;border-radius:50%;
-  background:var(--accent-deep);color:var(--accent);
-  display:grid;place-items:center;font-weight:700;font-size:14px;
+  flex:0 0 32px;height:32px;border-radius:50%;
+  background:var(--primary-container);color:var(--on-primary-container);
+  display:grid;place-items:center;font-weight:600;font-size:14px;
 }
 .step div{flex:1}
-.step b{display:block;font-size:15px;margin-bottom:3px}
-.step p{margin:0;color:var(--fg-dim);font-size:14px}
-.step code{
-  background:var(--card-hi);padding:2px 7px;border-radius:6px;
-  font-size:13px;color:var(--accent);
+.step b{display:block;font-size:15px;margin-bottom:5px;font-weight:600}
+.step p{margin:0;color:var(--on-surface-variant);font-size:14px;line-height:1.65}
+.step code,.warn code,.sub code{
+  background:var(--surface-container-highest);padding:2px 7px;border-radius:6px;
+  font-size:13px;color:var(--primary);
 }
 
 .warn{
-  border:1px solid rgba(255,180,120,.42);
-  background:rgba(255,180,120,.07);
-  border-radius:16px;padding:18px 20px;margin-bottom:22px;
+  border:1px solid var(--error);
+  background:var(--error-container);
+  border-radius:var(--radius-md);padding:20px 24px;margin-bottom:24px;
 }
-.warn b{display:block;color:#FFC98A;margin-bottom:6px;font-size:14.5px}
-.warn p{margin:0;color:var(--fg-dim);font-size:14px}
-.warn p + p{margin-top:8px}
+.warn b{display:block;color:var(--error);margin-bottom:8px;font-size:15px;font-weight:600}
+.warn p{margin:0;color:var(--on-surface-variant);font-size:14px;line-height:1.65}
+.warn p + p{margin-top:10px}
 
 /* ---------- FAQ ---------- */
 details{
-  background:var(--card);border:1px solid rgba(63,73,73,.42);
-  border-radius:14px;padding:0;margin-bottom:10px;overflow:hidden;
+  background:var(--surface-container-low);
+  border:1px solid var(--outline-variant);
+  border-radius:var(--radius-md);padding:0;margin-bottom:12px;overflow:hidden;
+  transition:background .2s ease,border-color .2s ease;
 }
-details[open]{border-color:rgba(128,212,218,.35)}
+details:hover{background:var(--surface-container)}
+details[open]{border-color:var(--primary)}
 summary{
-  cursor:pointer;padding:17px 20px;font-weight:620;font-size:15px;
+  cursor:pointer;padding:19px 22px;font-weight:600;font-size:15px;
   list-style:none;display:flex;justify-content:space-between;align-items:center;gap:14px;
+  color:var(--on-surface);
 }
 summary::-webkit-details-marker{display:none}
-summary::after{content:"+";color:var(--accent);font-size:19px;font-weight:400;flex:0 0 auto}
-details[open] summary::after{content:"−"}
-details .body{padding:0 20px 19px;color:var(--fg-dim);font-size:14px}
-details .body code{background:var(--card-hi);padding:2px 7px;border-radius:6px;font-size:13px;color:var(--accent)}
-
-/* ---------- 页脚 ---------- */
-footer{
-  border-top:1px solid rgba(63,73,73,.5);
-  padding:34px 0 50px;color:var(--fg-dim);font-size:13.5px;
+summary::after{
+  content:"+";color:var(--primary);font-size:22px;font-weight:400;flex:0 0 auto;
+  width:28px;height:28px;border-radius:50%;
+  display:grid;place-items:center;background:var(--primary-container);
 }
-footer a{color:var(--fg-dim);text-decoration:none;transition:color .18s}
-footer a:hover{color:var(--accent)}
-.foot-row{display:flex;gap:22px;flex-wrap:wrap;align-items:center}
+details[open] summary::after{content:"−"}
+details .body{padding:0 22px 22px;color:var(--on-surface-variant);font-size:14px;line-height:1.7}
+details .body code{background:var(--surface-container-highest);padding:2px 7px;border-radius:6px;font-size:13px;color:var(--primary)}
+details .body p{margin:0 0 10px}
+details .body p:last-child{margin-bottom:0}
+details .body a{color:var(--primary)}
+
+/* ---------- Footer ---------- */
+footer{
+  border-top:1px solid var(--outline-variant);
+  background:var(--surface-container-lowest);
+  padding:40px 0 56px;color:var(--on-surface-variant);font-size:13.5px;
+}
+footer a{color:var(--on-surface-variant);text-decoration:none;transition:color .18s;font-weight:500}
+footer a:hover{color:var(--primary)}
+.foot-row{display:flex;gap:24px;flex-wrap:wrap;align-items:center}
 .foot-row .spacer{flex:1}
+/* ============ 下载卡片（可复制） ============ */
+.dl-card{
+  position:relative;overflow:hidden;
+  background:linear-gradient(135deg,var(--surface-container-high),var(--surface-container));
+  border:1px solid var(--outline-variant);
+  border-radius:var(--radius-lg);padding:6px;margin-bottom:26px;
+  box-shadow:var(--e1);
+}
+.dl-card::before{
+  content:"";position:absolute;inset:0;
+  background:radial-gradient(circle at 85% 20%,rgba(0,105,110,.16),transparent 55%);
+  pointer-events:none;
+}
+.dl-row{
+  position:relative;display:flex;align-items:center;gap:18px;
+  padding:22px 22px 18px;flex-wrap:wrap;
+}
+.dl-badge{
+  flex:0 0 auto;width:52px;height:52px;border-radius:16px;
+  background:var(--primary-container);color:var(--on-primary-container);
+  display:grid;place-items:center;font-size:24px;
+}
+.dl-text{flex:1;min-width:180px}
+.dl-text b{display:block;font-size:18px;font-weight:600;margin-bottom:3px}
+.dl-text span{display:block;font-size:13.5px;color:var(--on-surface-variant)}
+.dl-code{
+  position:relative;display:flex;align-items:center;gap:12px;
+  margin:0 22px 20px;padding:14px 16px;
+  background:var(--surface-container-lowest);
+  border:1px dashed var(--outline);border-radius:var(--radius-md);
+  cursor:pointer;transition:border-color .2s ease,background .2s ease;
+  user-select:none;
+}
+.dl-code:hover{border-color:var(--primary);background:var(--surface-container-low)}
+.dl-code-label{font-size:12px;color:var(--on-surface-variant);letter-spacing:.06em;text-transform:uppercase}
+.dl-code-value{
+  font-family:"JetBrains Mono",Consolas,monospace;font-size:22px;font-weight:700;
+  color:var(--primary);letter-spacing:.16em;flex:1;
+}
+.dl-copy{
+  display:flex;align-items:center;gap:7px;
+  background:var(--primary-container);color:var(--on-primary-container);
+  border:0;border-radius:18px;padding:9px 15px;font-size:13px;font-weight:600;
+  cursor:pointer;transition:background .18s ease,transform .15s ease;
+}
+.dl-copy:hover{background:var(--primary);color:var(--on-primary)}
+.dl-copy:active{transform:scale(.96)}
+.dl-copy svg{width:16px;height:16px;fill:currentColor}
+
+/* ============ Toast ============ */
+.toast{
+  position:fixed;left:50%;bottom:40px;transform:translate(-50%,24px);
+  background:var(--inverse-surface);color:var(--inverse-on-surface);
+  padding:14px 24px;border-radius:20px;font-size:14px;font-weight:500;
+  box-shadow:var(--e3);opacity:0;pointer-events:none;z-index:200;
+  transition:opacity .25s ease,transform .25s cubic-bezier(.2,.8,.2,1);
+  display:flex;align-items:center;gap:10px;
+}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.toast::before{content:"✓";color:var(--primary);font-weight:700;font-size:17px}
+
+/* ============ 滚动渐入 ============ */
+.reveal{opacity:0;transform:translateY(22px);transition:opacity .6s ease,transform .6s cubic-bezier(.2,.8,.2,1)}
+.reveal.in{opacity:1;transform:none}
+@media (prefers-reduced-motion:reduce){.reveal{opacity:1;transform:none}}
+
+/* ============ 截图灯箱 ============ */
+.shot{cursor:zoom-in}
+.lightbox{
+  position:fixed;inset:0;z-index:300;background:rgba(2,8,10,.92);
+  display:none;align-items:center;justify-content:center;padding:32px;
+  backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+}
+.lightbox.open{display:flex;animation:fade .2s ease}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+.lightbox img{
+  max-width:min(92vw,900px);max-height:88vh;object-fit:contain;
+  border-radius:var(--radius-md);box-shadow:var(--e3);
+}
+.lightbox .close{
+  position:absolute;top:24px;right:28px;
+  width:44px;height:44px;border-radius:50%;border:0;
+  background:var(--surface-container-high);color:var(--on-surface);
+  font-size:24px;cursor:pointer;display:grid;place-items:center;
+}
+.lightbox .cap{
+  position:absolute;bottom:26px;left:50%;transform:translateX(-50%);
+  color:var(--on-surface-variant);font-size:13px;white-space:nowrap;
+}
+
+/* ============ M3 点击波纹 ============ */
+.ripple{position:relative;overflow:hidden}
+.ripple::after{
+  content:"";position:absolute;inset:0;border-radius:inherit;
+  background:radial-gradient(circle at var(--rx,50%) var(--ry,50%),rgba(255,255,255,.28),transparent 60%);
+  opacity:0;transition:opacity .5s ease;pointer-events:none;
+}
+.ripple:active::after{opacity:1;transition:opacity 0s}
+
+/* ============ 主题切换按钮 ============ */
+.theme-toggle{
+  width:38px;height:38px;border-radius:50%;border:1px solid var(--outline-variant);
+  background:var(--surface-container-high);color:var(--primary);
+  cursor:pointer;display:grid;place-items:center;font-size:17px;
+  transition:background .18s ease,transform .3s ease;
+}
+.theme-toggle:hover{background:var(--surface-container-highest)}
+.theme-toggle:active{transform:rotate(40deg)}
+
+/* ============ 亮色主题 ============ */
+body[data-theme="light"]{
+  --primary:#006B70;
+  --on-primary:#FFFFFF;
+  --primary-container:#AEE2E6;
+  --on-primary-container:#002022;
+  --secondary:#4A6369;
+  --surface:#FDFCFF;
+  --surface-dim:#DCDAE3;
+  --surface-bright:#FDFCFF;
+  --surface-container-lowest:#FFFFFF;
+  --surface-container-low:#F7F5FA;
+  --surface-container:#F1EFF4;
+  --surface-container-high:#EAE8EF;
+  --surface-container-highest:#E3E1E9;
+  --on-surface:#1A1C1E;
+  --on-surface-variant:#44474E;
+  --outline:#74777F;
+  --outline-variant:#C4C6D0;
+  --inverse-surface:#303033;
+  --inverse-on-surface:#F5F5F7;
+  --error:#B3261E;
+  --error-container:#F9DEDC;
+  --header-bg:rgba(253,252,255,.88);
+  --hero-glow:rgba(0,107,112,.12);
+}
+body[data-theme="dark"]{--header-bg:rgba(10,16,17,.86);--hero-glow:rgba(0,105,110,.28)}
+header{background:var(--header-bg,rgba(10,16,17,.86))}
+.hero-art::before{background:radial-gradient(circle,var(--hero-glow,rgba(0,105,110,.28)),transparent 70%)}
+body[data-theme="light"] .watch{background:linear-gradient(145deg,#E8ECEF,#BFC7CA)}
+body[data-theme="light"] .watch::after{background:#8C9598}
+body[data-theme="light"] .warn{background:#F9DEDC;border-color:#B3261E}
+body[data-theme="light"] .warn b{color:#8C1D18}
+body[data-theme="light"] .btn-primary:hover{background:#00595E}
+body[data-theme="light"] .ripple::after{background:radial-gradient(circle,rgba(0,0,0,.12),transparent 60%)}
+
+/* 手动一点的小细节 */
+.dl-hint{font-size:12px;color:var(--on-surface-variant);opacity:.8;margin-top:2px}
+.dl-hint kbd{
+  background:var(--surface-container-highest);border:1px solid var(--outline-variant);
+  border-bottom-width:2px;border-radius:5px;padding:1px 5px;font-size:11px;
+  font-family:inherit;color:var(--on-surface);
+}
+
+
+/* 手表截图用圆角矩形边框，不套圆形表盘 */
+.watch-square{border-radius:26%;background:linear-gradient(145deg,#1E2627,#0B1011);padding:10px}
+.watch-square img{border-radius:20%;object-fit:cover}
+.watch-square::after{display:none}
+body[data-theme="light"] .watch-square{background:linear-gradient(145deg,#E8ECEF,#BFC7CA)}
+
+.dl-download{
+  flex:0 0 auto;padding:11px 22px;font-size:14px;min-height:44px;
+  white-space:nowrap;border-radius:18px;
+}
+@media(max-width:560px){.dl-download{width:100%;margin-top:8px}}
+
+/* ============ 移动端适配 ============ */
+@media(max-width:820px){
+  /* hero 居中时，正文/标题都给足宽度，解除桌面端的 em 上限 */
+  h1{font-size:clamp(30px,8vw,42px)}
+  .lead{max-width:100%;padding:0 2px;font-size:16px;text-align:left}
+  .eyebrow{margin-bottom:14px}
+  .stats{gap:10px}
+  .stat{padding:18px 10px}
+  .stat b{font-size:24px}
+  .sub{max-width:100%;font-size:14.5px}
+}
+@media(max-width:600px){
+  .wrap{padding:0 16px}
+  .nav{gap:4px;height:56px}
+  .logo{font-size:17px;margin-right:6px}
+  .logo-icon{width:30px;height:30px;margin-right:7px}
+  /* 窄屏只留 logo + 主题 + 下载，隐藏导航文字 */
+  .nav > a:not(.btn-sm){display:none}
+  .nav .btn-sm{padding:8px 14px;font-size:13px}
+  .hero{padding:36px 0 44px;gap:28px;text-align:left}
+  .hero-art{order:-1}
+  .hero-art .watch{width:180px}
+  h1{font-size:clamp(28px,9vw,40px);line-height:1.2}
+  .lead{font-size:15px;line-height:1.75}
+  .cta{gap:10px}
+  .btn{padding:12px 22px;font-size:14px;min-height:46px}
+  /* 下载卡：文字占满宽，按钮独占一行 */
+  .dl-row{gap:12px;padding:16px 14px 12px}
+  .dl-badge{width:44px;height:44px;font-size:20px}
+  .dl-text{min-width:0;flex:1 1 100%}
+  .dl-download{width:100%;margin-top:2px}
+  .dl-code{margin:0 14px 14px;padding:12px;gap:8px}
+  .dl-code-value{font-size:19px}
+  .dl-copy{padding:8px 12px;font-size:12px}
+  /* 数据条两列 */
+  .stats{grid-template-columns:repeat(2,1fr)}
+  /* 特点卡单列 */
+  .grid{grid-template-columns:1fr}
+  .card{padding:20px 18px}
+  /* 截图：手表/手机图按屏宽自适应，两列 */
+  .shots{gap:10px}
+  .shot.w img{width:calc((100vw - 52px)/2);max-width:180px}
+  .shot.p img{width:calc((100vw - 52px)/2);max-width:158px}
+  /* 安装步骤、FAQ */
+  .step{padding:16px 14px;gap:12px}
+  .step::before{flex-basis:28px;height:28px}
+  .step p,.warn p,.sub,.card p{font-size:13.5px;line-height:1.7}
+  details summary{padding:15px 16px;font-size:14px}
+  details .body{padding:0 16px 16px;font-size:13.5px}
+  /* 页脚竖排 */
+  .foot-row{gap:14px}
+  .foot-row .spacer{flex-basis:100%}
+}
+/* 所有长 code 断行，避免撑破 */
+code,.dl-code-value,.meta{overflow-wrap:anywhere;word-break:break-word}
+
+
+/* ============ 移动端硬约束（最后加载，优先级最高）============ */
+*,*::before,*::after{box-sizing:border-box}
+html,body{width:100%;max-width:100%;overflow-x:hidden}
+body{margin:0}
+
+@media(max-width:820px){
+  .hero{grid-template-columns:1fr;text-align:left}
+  .hero > div:first-child{width:100%;min-width:0}
+  h1,.lead,.meta,.sub{width:100%;max-width:100%;margin-left:0;margin-right:0}
+  .lead{max-width:100%!important;padding:0}
+  .meta{max-width:100%;line-height:1.7}
+  .cta{max-width:100%}
+  .eyebrow{max-width:100%}
+  .stats,.grid,.steps,.shots,.dl-card{width:100%;max-width:100%}
+  .card,.step,details,.dl-row{width:100%;max-width:100%}
+  .card p,.step p,.sub,.dl-text span{overflow-wrap:anywhere;word-break:break-word}
+}
+@media(max-width:600px){
+  .wrap{padding-left:14px;padding-right:14px}
+  .nav{width:100%;flex-wrap:nowrap}
+  .nav > a:not(.btn-sm){display:none}
+  .nav .logo{font-size:16px;margin-right:auto}
+  .nav .btn-sm{white-space:nowrap}
+  .hero{padding-top:28px}
+  .hero-art{order:-1;width:100%;display:flex;justify-content:center}
+  .hero-art .watch{width:min(200px,60vw)}
+  .dl-row{flex-wrap:wrap}
+  .dl-text{flex:1 1 calc(100% - 70px);min-width:0}
+  .dl-download{flex:1 1 100%;margin-top:4px;text-align:center}
+  .dl-code{width:100%;margin-left:0;margin-right:0}
+  .dl-code-label{display:none}
+  .stats{grid-template-columns:repeat(2,1fr)}
+  .grid{grid-template-columns:1fr}
+  .shots{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+  .shot{width:100%}
+  .shot.w img,.shot.p img{width:100%;height:auto}
+  .foot-row{flex-wrap:wrap}
+  .foot-row .spacer{flex-basis:100%;height:0}
+}
+
+
+/* ============ 更新日志 ============ */
+.log-list{display:grid;gap:14px}
+.log-item{
+  display:grid;grid-template-columns:150px 1fr;gap:22px;
+  background:var(--surface-container-low);border:1px solid var(--outline-variant);
+  border-radius:var(--radius-md);padding:20px 24px;
+  transition:background .2s ease,border-color .2s ease;
+}
+.log-item:hover{background:var(--surface-container);border-color:var(--primary)}
+.log-ver{
+  font-family:"JetBrains Mono",Consolas,monospace;font-size:17px;font-weight:700;
+  color:var(--primary);letter-spacing:.01em;
+}
+.log-ver span{
+  display:inline-block;margin-top:6px;font-family:inherit;font-size:11px;font-weight:600;
+  color:var(--on-primary-container);background:var(--primary-container);
+  padding:3px 9px;border-radius:8px;letter-spacing:0;
+}
+.log-body p{margin:0 0 8px;color:var(--on-surface-variant);font-size:14px;line-height:1.7}
+.log-body p:last-child{margin-bottom:0}
+.log-body b{color:var(--on-surface);font-weight:600}
+.log-fixed{color:var(--on-surface-variant);opacity:.85}
+@media(max-width:600px){
+  .log-item{grid-template-columns:1fr;gap:10px;padding:16px}
+  .log-ver{font-size:15px}
+}
+
 </style>
 </head>
 <body>
 
 <header>
   <div class="wrap nav">
-    <div class="logo">腕上<span>书</span></div>
+    <div class="logo"><img class="logo-icon" src="shots/app-icon.png" alt="腕上书图标">腕上<span>书</span></div>
     <a href="#features" class="hide-m">特点</a>
     <a href="#shots" class="hide-m">截图</a>
     <a href="#install">安装</a>
+    <a href="#changelog" class="hide-m">更新</a>
     <a href="#faq" class="hide-m">常见问题</a>
     <div class="spacer"></div>
-    <a class="btn-sm" href="https://github.com/ZPW38/wearbook/releases/latest">下载</a>
+    <button class="theme-toggle" aria-label="切换主题">☀</button>
+    <a class="btn-sm" href="https://wwbnz.lanzouc.com/b00wo2f51g">下载</a>
   </div>
 </header>
 
@@ -268,24 +613,41 @@ footer a:hover{color:var(--accent)}
   <!-- 首屏 -->
   <div class="hero">
     <div>
-      <div class="eyebrow">WearBook · 安卓手表阅读器</div>
+      <div class="eyebrow">给手表做的阅读器</div>
       <h1>抬起手腕<br>就能接着<em>读</em></h1>
       <p class="lead">
-        一个专为小屏幕重做的阅读器 —— 纯原生 Compose 绘制，跑在手表上，装得进、跑得动。
-        支持 TXT / EPUB / MOBI / AZW·AZW3 / HTML，含正文插图与漫画模式。
+        把书塞进表里，抬手读两行。屏幕小、内存小、系统还拦着本地文件，这些都在代码里绕开了。
+        TXT / EPUB / MOBI / AZW 都能翻，插图、漫画照看。朗读引擎也在包里，不靠系统装。
       </p>
       <div class="cta">
-        <a class="btn btn-primary" href="https://github.com/ZPW38/wearbook/releases/latest">
+        <a class="btn btn-primary" href="https://wwbnz.lanzouc.com/b00wo2f51g"
+           data-copy="https://wwbnz.lanzouc.com/b00wo2f51g">
           下载 APK
         </a>
         <a class="btn btn-ghost" href="https://github.com/ZPW38/wearbook">查看源码</a>
       </div>
       <p class="meta">
-        最新 <code>v1.9.2</code> · 约 1.2 MB · Android 7.0+ · GPL-3.0 · 离线运行，不收集任何数据
-      </p>
+        最新 <code>v1.11.5</code> · 约 4 MB（含朗读引擎）· Android 7.0+ · GPL-3.0 · 离线运行，不收集任何数据
+       </p>
+        <div class="dl-card ripple">
+          <div class="dl-row">
+            <div class="dl-badge">↓</div>
+            <div class="dl-text">
+              <b>挑一个就行</b>
+              <span>想要能念的选 TTS（4 MB），只要小的选标准版（1.2 MB）。签名一样，换着装不丢东西。</span>
+              <div class="dl-hint">点一下提取码就复制好了</div>
+            </div>
+            <a class="btn btn-primary dl-download" href="https://wwbnz.lanzouc.com/b00wo2f51g">去下载 ↗</a>
+          </div>
+         <div class="dl-code" data-copy="3luk" title="点一下复制提取码">
+           <span class="dl-code-label">蓝奏云提取码</span>
+           <span class="dl-code-value">3luk</span>
+           <span class="dl-copy"><svg viewBox="0 0 24 24"><path d="M16 1H4a2 2 0 0 0-2 2v14h2V3h12V1zm3 4H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H8V7h11v14z"/></svg>复制</span>
+         </div>
+       </div>
     </div>
     <div class="hero-art">
-      <div class="watch">
+      <div class="watch watch-square">
         <img src="shots/watch-reading-round.png" alt="阅读界面">
       </div>
     </div>
@@ -293,39 +655,47 @@ footer a:hover{color:var(--accent)}
 
   <!-- 数据条 -->
   <div class="stats">
-    <div class="stat"><b>1.2 MB</b><span>安装包</span></div>
+    <div class="stat"><b>4 MB</b><span>安装包（含朗读）</span></div>
     <div class="stat"><b>5</b><span>支持格式</span></div>
-    <div class="stat"><b>0</b><span>收集的数据</span></div>
-    <div class="stat"><b>60</b><span>单元测试</span></div>
+    <div class="stat"><b>0</b><span>上传的隐私</span></div>
+    <div class="stat"><b>69</b><span>单元测试</span></div>
   </div>
 
   <!-- 特点 -->
   <section id="features">
-    <h2>为什么专门做个手表版</h2>
+    <h2>手表不是缩小的手机</h2>
     <p class="sub">
-      手机上的阅读器直接丢进手表，会撞上三件事：屏幕只有 320×360、堆内存只有 96 MB、
-      系统还拦着本地文件。这个项目就是逐个把这三件事解决掉。
+      320×360 的屏、96 MB 内存、连个文件选择器都是空的。手机那套直接搬过来必卡，
+      所以从排版到导书，整个重做了一遍。
     </p>
     <div class="grid">
       <div class="card">
         <h3><span class="ic">▤</span>为圆屏重做排版</h3>
-        <p>安全边距按短边等比推算（上下 7%、左右 2.8%），不是写死 10dp —— 否则标题和状态栏正好被弧线咬掉。</p>
+        <p>圆表的边是弧的，字不能贴着边排。边距按短边算，标题和状态栏才不会被切掉一角。</p>
       </div>
       <div class="card">
         <h3><span class="ic">◷</span>续读精确到字</h3>
-        <p>进度记的是「第几章的哪一段的第几个字」，不是页码。改字号、换屏幕都不跳页，进程被杀也不丢。</p>
+        <p>记住的是「第几章第几段第几个字」，不是第几页。字号随便调，进程被杀回来还在原处。</p>
       </div>
       <div class="card">
-        <h3><span class="ic">⚡</span>只有 1.2 MB</h3>
-        <p>没有内嵌浏览器、没有字体包、没有广告 SDK。覆盖安装秒完，装进小存储也毫无压力。</p>
+        <h3><span class="ic">◉</span>内置离线朗读</h3>
+        <p>有些表出厂压根没朗读引擎，点朗读就是没声。这个把引擎打包在自己里头，中英文都有，装上就能听。</p>
+      </div>
+      <div class="card">
+        <h3><span class="ic">▤</span>逐句高亮</h3>
+        <p>念到哪行亮哪行。整页读完，高亮不会还赖在第一行。</p>
+      </div>
+      <div class="card">
+        <h3><span class="ic">⇄</span>引擎可切换</h3>
+        <p>想用自己的讯飞、Google 朗读也行，设置里挑一下；挑不出来就用自带的。</p>
       </div>
       <div class="card">
         <h3><span class="ic">▦</span>漫画模式</h3>
-        <p>一屏一张整页图，点右侧翻页、双击放大。自动识别「几乎全是图」的书，图文混排的走手动入口。</p>
+        <p>漫画一屏一张，点右边翻、双击放大。全是图的书自己认出来，图文混排的你在设置里开一下。</p>
       </div>
       <div class="card">
-        <h3><span class="ic">↙</span>五种导入方式</h3>
-        <p>文件浏览 / 系统分享 / 打开方式 / 手机扫码传书 / 链接直下。都不需要账号；手表上没有文件管理器也能用。</p>
+        <h3><span class="ic">↙</span>六条导书路径</h3>
+        <p>专属文件夹 / 扫码传书 / 链接导入 / 系统分享 / 打开方式 / 扫目录。都不需要账号；手表上没有文件管理器也能用。</p>
       </div>
       <div class="card">
         <h3><span class="ic">◎</span>表冠与音量键</h3>
@@ -345,6 +715,8 @@ footer a:hover{color:var(--accent)}
       <div class="shot w"><img src="shots/watch-reading-round.png" alt="阅读" loading="lazy"></div>
       <div class="shot w"><img src="shots/watch-menu-round.png" alt="阅读菜单" loading="lazy"></div>
       <div class="shot w"><img src="shots/watch-about.png" alt="关于" loading="lazy"></div>
+      <div class="shot w"><img src="shots/watch-tts-engine.png" alt="朗读引擎切换" loading="lazy"></div>
+      <div class="shot w"><img src="shots/watch-tts-highlight.png" alt="朗读逐句高亮" loading="lazy"></div>
     </div>
     <div class="shots">
       <div class="shot p"><img src="shots/phone-library.png" alt="手机书架" loading="lazy"></div>
@@ -357,15 +729,21 @@ footer a:hover{color:var(--accent)}
   <!-- 安装 -->
   <section id="install">
     <h2>安装</h2>
-    <p class="sub">从 <a href="https://github.com/ZPW38/wearbook/releases/latest" style="color:var(--accent)">Releases</a> 下载 APK。</p>
+<p class="sub">去 <a href="https://wwbnz.lanzouc.com/b00wo2f51g" style="color:var(--accent)">蓝奏云</a> 下，提取码 <code>3luk</code>（上面那张卡点一下就能复制）。两个包都在里面，随便挑。也可以走 <a href="https://github.com/ZPW38/wearbook/releases" style="color:var(--accent)">Releases</a>。</p>
 
     <div class="warn">
       <b>⚠ 从旧版本升级：必须先卸载</b>
-      <p>v1.9.2 起改用正式签名证书（此前是调试证书）。签名不同，安卓不允许覆盖安装。</p>
+      <p>v1.9.2 起换了正式签名，老版本得先卸掉。TTS 版约 4 MB、标准版约 1.2 MB，两个包签名一样，互相覆盖没问题。</p>
       <p><strong>卸载会清空书架和阅读进度。</strong>书放在「专属文件夹」里的话，重装后扫目录能收回书架，但阅读进度保不住。</p>
     </div>
 
     <div class="steps">
+      <div class="step">
+        <div>
+          <b>选哪个包</b>
+          <p><code>腕上书-v1.11.5-TTS版.apk</code>（约 4 MB）内置朗读，推荐；<code>腕上书-v1.11.5-标准版.apk</code>（约 1.2 MB）不带引擎。两个包签名相同，可直接互相覆盖。</p>
+        </div>
+      </div>
       <div class="step">
         <div>
           <b>华为手表：手动装</b>
@@ -375,7 +753,7 @@ footer a:hover{color:var(--accent)}
       <div class="step">
         <div>
           <b>其他安卓手表 / 手机</b>
-          <p><code>adb install -r wearbook-watch-1.9.2.apk</code></p>
+          <p><code>adb install -r wearbook-watch-1.11.5-tts.apk</code></p>
         </div>
       </div>
       <div class="step">
@@ -401,7 +779,7 @@ footer a:hover{color:var(--accent)}
       <summary>手表上看不到我的电子书文件</summary>
       <div class="body">
         <p>Android 11+ 只允许应用看到音乐、图片这类媒体文件，epub / txt 会被系统过滤掉。手表更麻烦：Wear OS 的系统设置里根本没有「所有文件访问」这个开关，系统文件选择器也是个空壳。</p>
-        <p>所以请用 <strong>「专属文件夹」</strong>：把书放进应用的专属目录（数据线连电脑或用手机端工具传），那个目录任何系统都允许读写。<strong>「手机传书」</strong> 是更省事的方式。</p>
+        <p>所以请用<strong>「专属文件夹」</strong>：把书放进应用的专属目录（数据线连电脑或用手机端工具传），那个目录任何系统都允许读写。<strong>「手机传书」</strong> 是更省事的方式。</p>
       </div>
     </details>
 
@@ -409,6 +787,14 @@ footer a:hover{color:var(--accent)}
       <summary>adb 装不上，报 INSTALL_FAILED_VERIFICATION_FAILURE</summary>
       <div class="body">
         <p>华为手表的安装校验服务拦了 adb 安装，没有命令行绕过办法。只能把 APK 拷到手表存储里，用文件管理器手动点开安装。</p>
+      </div>
+    </details>
+
+    <details>
+      <summary>手表朗读没声音 / 系统没有 TTS 引擎？</summary>
+      <div class="body">
+        <p>这类表挺常见的，系统朗读点下去就是没声。装 <strong>TTS 版</strong>就好，引擎在自己包里，跟系统没关系。</p>
+        <p>设置里能切「自动 / 内置 / 系统」。你要是装了讯飞之类的，选「系统」再挑它，声音比自带的好听。</p>
       </div>
     </details>
 
@@ -427,9 +813,10 @@ footer a:hover{color:var(--accent)}
     </details>
 
     <details>
-      <summary>为什么安装包这么小？</summary>
+      <summary>为什么有两个安装包？</summary>
       <div class="body">
-        <p>排版和渲染全部交给系统原生的 Compose，没有内嵌浏览器内核、没有字体包、没有广告 SDK。打开 R8 压缩后只有 1.2 MB。</p>
+        <p>一个带朗读、一个不带。<strong>TTS 版约 4 MB</strong>，引擎打包在里面，不挑手表；<strong>标准版约 1.2 MB</strong>，想听书得靠系统装了 TTS。两个包签名相同，换着装不会丢书架和进度。</p>
+        <p>多出来的不到 3 MB 全是语音数据和引擎，没有浏览器内核、字体包那些乱七八糟的东西。</p>
       </div>
     </details>
 
@@ -448,6 +835,49 @@ footer a:hover{color:var(--accent)}
     </details>
   </section>
 
+
+  <!-- 更新日志 -->
+  <section id="changelog">
+    <h2>更新日志</h2>
+    <p class="sub">只列最近几版。每条写清改了什么、为什么改，完整的在 <a href="https://github.com/ZPW38/wearbook/blob/main/CHANGELOG.md" style="color:var(--accent)">CHANGELOG.md</a>。</p>
+    <div class="log-list">
+
+      <div class="log-item">
+        <div class="log-ver">v1.11.5 <span>内置朗读版</span></div>
+        <div class="log-body">
+          <p><b>内置离线朗读</b>：eSpeak NG 精简版打包进 APK，只保留中英文数据。手表出厂没装任何 TTS 也能听书；朗读时念到哪行亮哪行。</p>
+          <p><b>引擎可切</b>：设置里选自动 / 内置 / 系统，选系统后能挑讯飞、Google 等已装引擎。</p>
+          <p><b>两个包</b>：TTS 版约 4 MB，标准版约 1.2 MB，签名相同可互相覆盖。</p>
+          <p class="log-fixed">修复：关朗读关不掉（引擎没真停、音频缓冲继续放）；高亮和字没对齐；整页一个句号导致高亮不推进；朗读设置页嵌套滚动崩溃。</p>
+        </div>
+      </div>
+
+      <div class="log-item">
+        <div class="log-ver">v1.11.4</div>
+        <div class="log-body">
+          <p><b>自动翻页倒计时环</b>：贴着屏幕边缘走一圈，抬眼就知道还有多久翻页。圆屏画同心圆弧，方屏画圆角矩形。</p>
+          <p><b>朗读逐句播放</b>：按句号 / 问号切句，念完一句接下一句，不再整页一口气念断。</p>
+          <p class="log-fixed">改进：滚动模式自动翻页一次滚少一点；圆屏正文边距按圆弧算；状态栏百分比和时间挪到中轴。</p>
+        </div>
+      </div>
+
+      <div class="log-item">
+        <div class="log-ver">v1.11.3</div>
+        <div class="log-body">
+          <p class="log-fixed">修复：滚动模式翻页必崩（LazyColumn key 写成了带转义的字面量，每条 key 都相同）。这次是必现问题，建议尽快升级。</p>
+        </div>
+      </div>
+
+      <div class="log-item">
+        <div class="log-ver">v1.11.2</div>
+        <div class="log-body">
+          <p class="log-fixed">修复：翻页后立刻杀进程会丢这一翻 —— 翻页进度落盘从 500ms 防抖缩到 120ms。</p>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
 </main>
 
 <footer>
@@ -460,5 +890,139 @@ footer a:hover{color:var(--accent)}
   </div>
 </footer>
 
+<script>
+// 腕上书官网的小互动：复制、灯箱、滚动渐入、主题切换、波纹
+(function () {
+  'use strict';
+
+  // ---------- Toast ----------
+  var toast = document.createElement('div');
+  toast.className = 'toast';
+  document.body.appendChild(toast);
+  var toastTimer;
+  function showToast(msg) {
+    toast.textContent = msg;
+    toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toast.classList.remove('show'); }, 2000);
+  }
+
+  // ---------- 复制 ----------
+  function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      return navigator.clipboard.writeText(text);
+    }
+    // file:// 或老浏览器兜底
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); } catch (e) {}
+    document.body.removeChild(ta);
+    return Promise.resolve();
+  }
+
+  // 提取码整条可点复制
+  var codeRow = document.querySelector('.dl-code');
+  if (codeRow) {
+    codeRow.addEventListener('click', function () {
+      var val = codeRow.getAttribute('data-copy') || '';
+      copyText(val).then(function () { showToast('提取码已复制：' + val); });
+    });
+  }
+  // 其它标注 data-copy 的元素（下载链接）
+  Array.prototype.forEach.call(document.querySelectorAll('[data-copy]'), function (el) {
+    if (el === codeRow) return;
+    el.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      copyText(el.getAttribute('data-copy')).then(function () { showToast('链接已复制，去浏览器打开'); });
+    });
+  });
+
+  // ---------- 截图灯箱 ----------
+  var lb = document.createElement('div');
+  lb.className = 'lightbox';
+  lb.innerHTML = '<button class="close" aria-label="关闭">×</button><img alt=""><div class="cap"></div>';
+  document.body.appendChild(lb);
+  var lbImg = lb.querySelector('img');
+  var lbCap = lb.querySelector('.cap');
+  Array.prototype.forEach.call(document.querySelectorAll('.shot img'), function (img) {
+    img.closest('.shot').addEventListener('click', function () {
+      lbImg.src = img.src;
+      lbCap.textContent = img.alt || '';
+      lb.classList.add('open');
+      document.body.style.overflow = 'hidden';
+    });
+  });
+  function closeLb() { lb.classList.remove('open'); document.body.style.overflow = ''; }
+  lb.querySelector('.close').addEventListener('click', closeLb);
+  lb.addEventListener('click', function (e) { if (e.target === lb || e.target === lbImg) closeLb(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeLb(); });
+
+  // ---------- 滚动渐入 ----------
+  var revealEls = document.querySelectorAll('.card, .stat, .step, .shot, details, .dl-card');
+  Array.prototype.forEach.call(revealEls, function (el) { el.classList.add('reveal'); });
+  if ('IntersectionObserver' in window) {
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) {
+        if (en.isIntersecting) {
+          en.target.classList.add('in');
+          io.unobserve(en.target);
+        }
+      });
+    }, { threshold: 0.08, rootMargin: '0px 0px -40px 0px' });
+    Array.prototype.forEach.call(revealEls, function (el) { io.observe(el); });
+  } else {
+    Array.prototype.forEach.call(revealEls, function (el) { el.classList.add('in'); });
+  }
+
+  // ---------- 主题切换 ----------
+  var saved = null;
+  try { saved = localStorage.getItem('wearbook-theme'); } catch (e) {}
+  if (saved === 'light' || saved === 'dark') {
+    document.body.setAttribute('data-theme', saved);
+  } else {
+    document.body.setAttribute('data-theme', 'dark');
+  }
+  var toggle = document.querySelector('.theme-toggle');
+  if (toggle) {
+    function syncIcon() {
+      var dark = document.body.getAttribute('data-theme') === 'dark';
+      toggle.textContent = dark ? '☀' : '☾';
+      toggle.setAttribute('aria-label', dark ? '切换到亮色' : '切换到暗色');
+    }
+    syncIcon();
+    toggle.addEventListener('click', function () {
+      var next = document.body.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      document.body.setAttribute('data-theme', next);
+      try { localStorage.setItem('wearbook-theme', next); } catch (e) {}
+      syncIcon();
+      showToast(next === 'light' ? '亮色主题' : '暗色主题');
+    });
+  }
+
+  // ---------- 波纹 ----------
+  document.addEventListener('pointerdown', function (e) {
+    var el = e.target.closest('.btn, .btn-sm, .dl-copy, .stat, .shot, .theme-toggle');
+    if (!el) return;
+    var r = el.getBoundingClientRect();
+    el.style.setProperty('--rx', ((e.clientX - r.left) / r.width * 100) + '%');
+    el.style.setProperty('--ry', ((e.clientY - r.top) / r.height * 100) + '%');
+  });
+
+  // ---------- 顶部滚动进度 ----------
+  var bar = document.createElement('div');
+  bar.style.cssText = 'position:fixed;top:0;left:0;height:3px;width:0;z-index:99;' +
+    'background:linear-gradient(90deg,var(--primary),#9DE1E6);transition:width .08s linear';
+  document.body.appendChild(bar);
+  window.addEventListener('scroll', function () {
+    var h = document.documentElement.scrollHeight - window.innerHeight;
+    bar.style.width = (h > 0 ? (window.scrollY / h * 100) : 0) + '%';
+  }, { passive: true });
+})();
+
+</script>
 </body>
 </html>

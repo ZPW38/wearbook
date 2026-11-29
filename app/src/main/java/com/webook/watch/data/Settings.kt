@@ -78,6 +78,25 @@ class Settings(ctx: Context) {
         set(v) = sp.edit().putFloat("rate", v).apply()
 
     /**
+     * 朗读引擎选择：
+     *   auto    = 自动（有内置就用内置，反正是我们自己带的；想用系统的去下面选）
+     *   builtin = 强制内置 eSpeak（不依赖任何系统组件，音质一般但一定能出声）
+     *   system  = 强制系统/第三方 TTS（音质好，但机器上没装引擎就是哑的）
+     */
+    var ttsEngine: String
+        get() = sp.getString("tts_engine", "auto") ?: "auto"
+        set(v) { sp.edit().putString("tts_engine", v).apply(); rev++ }
+
+    /**
+     * 外接第三方 TTS 引擎包名，空 = 用系统默认引擎。
+     * 例如讯飞「com.iflytek.speechcloud」、Google「com.google.android.tts」。
+     * 只在 ttsEngine = system 时生效。
+     */
+    var ttsPackage: String
+        get() = sp.getString("tts_pkg", "") ?: ""
+        set(v) { sp.edit().putString("tts_pkg", v.trim()).apply(); rev++ }
+
+    /**
      * 界面缩放（等效 DPI）。
      * 1.0 = 系统标准；>1 元素更大（density 变小）；<1 元素更小。
      * 手表屏幕小、系统 DPI 又常常标得很高，字和按钮会显得极小，这个值就是给那种情况用的。
