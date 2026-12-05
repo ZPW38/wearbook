@@ -97,7 +97,7 @@ android {
          * ⚠️ build-number.txt 必须提交进仓库，否则换机器构建会从旧号重来，
          *    导致 versionCode 回退 → 安卓拒绝安装「版本低于已安装版本」。
          */
-        versionName = "1.11.5"
+        versionName = "1.12.0"
         versionCode = readBuildNumber()
         resourceConfigurations += listOf("zh", "en")
         // 构建号也塞进 BuildConfig，界面和 User-Agent 都能读到
@@ -173,6 +173,21 @@ android {
     // buildConfig 必须显式打开：AGP 8 起默认关闭（官方为了加快构建）。
     // 我们要用 BuildConfig.BUILD_NUMBER 把构建号带进 APK。
     buildFeatures { compose = true; buildConfig = true }
+
+    /*
+     * 两个包的输出名要能一眼分清楚：用户下载时看到
+     *   wearbook-1.12.0-tts.apk   内置朗读（约 4MB）
+     *   wearbook-1.12.0-lite.apk  不带引擎（约 1.2MB）
+     * 而不是 app-tts-release.apk / app-lite-release.apk 这种看不出是什么的名字。
+     */
+    applicationVariants.all {
+        outputs.all {
+            val out = this as com.android.build.gradle.internal.api.BaseVariantOutputImpl
+            val vn = versionName
+            val flavor = flavorName
+            out.outputFileName = "wearbook-$vn-$flavor.apk"
+        }
+    }
 }
 
 dependencies {

@@ -627,7 +627,7 @@ body{margin:0}
         <a class="btn btn-ghost" href="https://github.com/ZPW38/wearbook">查看源码</a>
       </div>
       <p class="meta">
-        最新 <code>v1.11.5</code> · 约 4 MB（含朗读引擎）· Android 7.0+ · GPL-3.0 · 离线运行，不收集任何数据
+        最新 <code>v1.12.0</code> · 约 4 MB（含朗读引擎）· Android 7.0+ · GPL-3.0 · 离线运行，不收集任何数据
        </p>
         <div class="dl-card ripple">
           <div class="dl-row">
@@ -733,7 +733,7 @@ body{margin:0}
 
     <div class="warn">
       <b>⚠ 从旧版本升级：必须先卸载</b>
-      <p>v1.9.2 起换了正式签名，老版本得先卸掉。TTS 版约 4 MB、标准版约 1.2 MB，两个包签名一样，互相覆盖没问题。</p>
+      <p>v1.9.2 起换了正式签名，老版本得先卸掉。TTS 版约 4 MB、标准版约 1.25 MB，两个包签名一样，互相覆盖没问题。</p>
       <p><strong>卸载会清空书架和阅读进度。</strong>书放在「专属文件夹」里的话，重装后扫目录能收回书架，但阅读进度保不住。</p>
     </div>
 
@@ -741,7 +741,7 @@ body{margin:0}
       <div class="step">
         <div>
           <b>选哪个包</b>
-          <p><code>腕上书-v1.11.5-TTS版.apk</code>（约 4 MB）内置朗读，推荐；<code>腕上书-v1.11.5-标准版.apk</code>（约 1.2 MB）不带引擎。两个包签名相同，可直接互相覆盖。</p>
+          <p><code>wearbook-1.12.0-tts.apk</code>（约 4 MB）内置朗读，推荐；<code>wearbook-1.12.0-lite.apk</code>（约 1.25 MB）不带引擎。两个包签名相同，可直接互相覆盖。</p>
         </div>
       </div>
       <div class="step">
@@ -753,7 +753,7 @@ body{margin:0}
       <div class="step">
         <div>
           <b>其他安卓手表 / 手机</b>
-          <p><code>adb install -r wearbook-watch-1.11.5-tts.apk</code></p>
+          <p><code>adb install -r wearbook-1.12.0-tts.apk</code></p>
         </div>
       </div>
       <div class="step">
@@ -841,6 +841,15 @@ body{margin:0}
     <h2>更新日志</h2>
     <p class="sub">只列最近几版。每条写清改了什么、为什么改，完整的在 <a href="https://github.com/ZPW38/wearbook/blob/main/CHANGELOG.md" style="color:var(--accent)">CHANGELOG.md</a>。</p>
     <div class="log-list">
+
+      <div class="log-item">
+        <div class="log-ver">v1.12.0 <span>双版本</span></div>
+        <div class="log-body">
+          <p><b>内置朗读引擎</b>：eSpeak NG 精简版（只留中英文）打包进 APK，手表出厂没装 TTS 也能听书。引擎可在设置里切换，也能指定讯飞、Google 等已装引擎。</p>
+          <p><b>两个包</b>：<code>wearbook-1.12.0-tts.apk</code> 约 4 MB 带引擎；<code>wearbook-1.12.0-lite.apk</code> 约 1.25 MB 走系统 TTS。签名相同，可互相覆盖。</p>
+          <p class="log-fixed">修复：中文文件名乱码；多文件只收到第一个；大 TXT 上传闪退；EPUB 插图 OOM 与句柄泄漏；UTF-16 与 GB18030 的书乱码；关朗读关不掉；纯追加的书跳章。</p>
+        </div>
+      </div>
 
       <div class="log-item">
         <div class="log-ver">v1.11.5 <span>内置朗读版</span></div>
