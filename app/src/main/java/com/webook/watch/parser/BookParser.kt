@@ -187,7 +187,7 @@ object BookParser {
     /** 单章超过这个字数就再切一刀（防"整本没分章 / 标题判漏"时一章几万字排不动） */
     private const val CHAPTER_SOFT_LIMIT = 12000
 
-    /** 中文章节头：第一章 / 第 12 节 / 第三回 / 卷二 … */
+    /** 中文章节头：第一章 / 第 12 节 / 第三回 / 第二卷 …（不认「卷二」这种倒装写法） */
     private val TXT_HEADING_CN = Regex("^第\\s*[0-9０-９一二三四五六七八九十百千万零两]{1,12}\\s*[章节回卷部篇集话]")
 
     /** 英文章节头：Chapter 12 */
@@ -312,11 +312,11 @@ object BookParser {
         return ZipFile(file).use { zip ->
             val cEntry = zip.getEntry("META-INF/container.xml")
                 ?: throw IllegalArgumentException("不是有效的 EPUB（缺少 container.xml）")
-            val rootPath = readRootfile(zip.getInputStream(cEntry))
+            val rootPath = zip.getInputStream(cEntry).use { readRootfile(it) }
                 ?: throw IllegalArgumentException("不是有效的 EPUB")
             val base = rootPath.substringBeforeLast('/', "")
             val opfEntry = zip.getEntry(rootPath) ?: throw IllegalArgumentException("OPF 缺失")
-            val opf = readOpf(zip.getInputStream(opfEntry))
+            val opf = zip.getInputStream(opfEntry).use { readOpf(it) }
             val title = opf.title.ifBlank { name.substringBeforeLast('.') }
 
             val chapters = mutableListOf<Chapter>()
@@ -330,7 +330,8 @@ object BookParser {
                 if (entry.size > MAX_CHAPTER_ENTRY) { skippedLarge++; continue }
                 val chapterDir = chapterPath.substringBeforeLast('/', "")
                 val paras = runCatching {
-                    htmlToParagraphs(decode(zip.getInputStream(entry).readBytes())) { src ->
+                    val raw = zip.getInputStream(entry).use { it.readBytes() }
+                    htmlToParagraphs(decode(raw)) { src ->
                         imagePayload(zip, chapterDir, src)
                     }
                 }.getOrDefault(emptyList())
@@ -366,12 +367,15 @@ object BookParser {
      */
     private fun coverBitmap(zip: ZipFile, entry: java.util.zip.ZipEntry): Bitmap? = runCatching {
         if (entry.size > MAX_COVER_ENTRY || entry.size <= 0) return@runCatching null
-        val raw = zip.getInputStream(entry).readBytes()
+        val raw = zip.getInputStream(entry).use { it.readBytes() }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
-        var sample = 1
-        while (bounds.outWidth / (sample * 2) >= 192 && bounds.outHeight / (sample * 2) >= 288) sample *= 2
+        // 用统一的安全采样：封面最终还会缩到 96×144，但中间解码这一步若按
+        // 原尺寸（几千万像素的封面）直接解，会在 scaleCover 之前就 OOM。
+        val sample = com.webook.watch.ui.ImageSampling.computeSampleSize(
+            bounds.outWidth, bounds.outHeight, 192
+        )
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
         val bmp = BitmapFactory.decodeByteArray(raw, 0, raw.size, opts) ?: return@runCatching null
         scaleCover(bmp)

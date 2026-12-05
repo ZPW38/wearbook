@@ -2,10 +2,12 @@ package com.webook.watch.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import com.webook.watch.R
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,6 +22,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -562,6 +565,13 @@ private fun SwitchRow(label: String, checked: Boolean, onToggle: (Boolean) -> Un
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            // 与阅读面板的开关行统一：都带一个前导圆点
+            Box(
+                Modifier
+                    .padding(end = 9.dp)
+                    .size(5.dp)
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.9f), CircleShape)
+            )
             Text(label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
             Switch(checked = checked, onCheckedChange = onToggle, colors = SwitchDefaults.colors())
         }

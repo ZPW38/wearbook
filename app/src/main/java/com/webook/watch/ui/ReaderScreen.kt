@@ -64,6 +64,7 @@ import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -372,9 +373,12 @@ fun ReaderScreen(
                     ?: anchor
                 pendingPara = null
                 pendingRestore = null
+                /** 续读/搜索跳转定位到的具体某一行；页首只在没有精确目标时兜底 */
+                var exactLine: Int? = null
                 when {
                     para != null -> {
                         val li = ls.indexOfFirst { it.paraIndex == para }
+                        exactLine = li.takeIf { it >= 0 }
                         pageIdx = if (li >= 0) ps.indexOfFirst { it.start <= li && li < it.end }.coerceAtLeast(0) else 0
                         pendingPara = null
                     }
@@ -382,6 +386,7 @@ fun ReaderScreen(
                     restore != null -> {
                         pendingRestore = null
                         val li = findLineFor(ls, restore.first, restore.second)
+                        exactLine = li.takeIf { it >= 0 }
                         pageIdx = if (li >= 0) ps.indexOfFirst { it.start <= li && li < it.end }.coerceAtLeast(0) else 0
                     }
                     else -> pageIdx = pageIdx.coerceIn(0, (ps.size - 1).coerceAtLeast(0))
@@ -389,7 +394,7 @@ fun ReaderScreen(
                 restoreDoneChapter = chapterIdx   // 本章定位就位，之后才允许上报
                 // 滑动模式：把"第几页"换算成"第几行"，然后滚到那儿
                 if (scrollMode) {
-                    val targetLine = ps.getOrNull(pageIdx)?.start ?: 0
+                    val targetLine = restoreScrollTopLine(pageIdx, ps, exactLine)
                     lineAtTop = targetLine
                     pendingScrollLine = targetLine      // 等布局落地后再滚（见状态定义处）
                 }
@@ -656,7 +661,10 @@ fun ReaderScreen(
 
         /* ---- 进度：定位到「第几段的第几个字」，防抖落盘 + 离开前强制落盘 ---- */
 
-        // 当前读到哪儿：翻页模式看本页第一行，滚动模式看屏幕最上面那一行
+        // 当前读到哪儿：翻页模式看本页第一行，滚动模式看屏幕最上面那一行。
+        // 续读刚把 lineAtTop 精确落到目标行（可能在页中段），这里必须用同一个值，
+        // 不能退回 page.start —— 否则一进入就把"页首"当成当前位置写回存档，
+        // 下次进来又往后漂一页。
         val lineIdxNow = if (scrollMode) lineAtTop else (pages.getOrNull(pageIdx)?.start ?: 0)
         val lineNow = lines.getOrNull(lineIdxNow.coerceIn(0, (lines.size - 1).coerceAtLeast(0)))
         val paraNow = lineNow?.paraIndex ?: 0
@@ -1691,7 +1699,7 @@ private fun RowScope.TextIconButton(
         // （模拟器实测就是这样）。平分之后任何宽度都放得下，213/4 ≈ 53dp 仍够 44dp 触控区。
         Modifier
             .weight(1f)
-            .height(48.dp)
+            .height(56.dp)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = { if (onLongClick != null) onLongClick() else onTip(tip) }
@@ -1699,16 +1707,35 @@ private fun RowScope.TextIconButton(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        if (tint == androidx.compose.ui.graphics.Color.Unspecified) {
-            Icon(painter = painterResource(icon), contentDescription = label, modifier = Modifier.size(22.dp))
-        } else {
-            Icon(painter = painterResource(icon), contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
+        /*
+         * Material You 的图标容器：图标坐在一个 squircle（超椭圆圆角）tonal 底上，
+         * 而不是裸图标贴文字。这是 M3 最认得出来的特征之一。
+         *
+         * 尺寸按 available width 自适应：320px 屏（density 240）一行 4 个只剩约 53dp，
+         * 容器取 34dp + 上下留白，仍塞得下，且不把文字挤出去。
+         */
+        val container = MaterialTheme.colorScheme.secondaryContainer
+        val onContainer = MaterialTheme.colorScheme.onSecondaryContainer
+        Box(
+            Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(container),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                painter = painterResource(icon),
+                contentDescription = label,
+                tint = if (tint == androidx.compose.ui.graphics.Color.Unspecified) onContainer else tint,
+                modifier = Modifier.size(19.dp)
+            )
         }
         Text(
             label, style = MaterialTheme.typography.labelSmall,
             color = tint,
             maxLines = 1, overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 3.dp)
         )
     }
 }
@@ -1794,48 +1821,60 @@ private fun RowScope.AutoPageButton(
     Column(
         Modifier
             .weight(1f)
-            .height(48.dp)
+            .height(56.dp)
             .combinedClickable(onClick = onClick, onLongClick = { onTip() }),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(26.dp)) {
-            if (on) {
-                Canvas(Modifier.fillMaxSize()) {
-                    val stroke = 2.2.dp.toPx()
-                    val inset = stroke / 2f
-                    val arcSize = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke)
-                    val topLeft = androidx.compose.ui.geometry.Offset(inset, inset)
-                    drawArc(
-                        color = tint.copy(alpha = 0.22f),
-                        startAngle = -90f, sweepAngle = 360f, useCenter = false,
-                        topLeft = topLeft, size = arcSize,
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(
-                            stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round
+        // 与 TextIconButton 用同一套容器尺寸，保持菜单一排图标的形状一致
+        val container = MaterialTheme.colorScheme.secondaryContainer
+        val onContainer = MaterialTheme.colorScheme.onSecondaryContainer
+        Box(contentAlignment = Alignment.Center) {
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(container),
+                contentAlignment = Alignment.Center
+            ) {
+                if (on) {
+                    // 开启时：环画在容器内侧，中间压剩余秒数
+                    Canvas(Modifier.size(28.dp)) {
+                        val stroke = 2.2.dp.toPx()
+                        val inset = stroke / 2f
+                        val arcSize = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke)
+                        val topLeft = androidx.compose.ui.geometry.Offset(inset, inset)
+                        drawArc(
+                            color = onContainer.copy(alpha = 0.22f),
+                            startAngle = -90f, sweepAngle = 360f, useCenter = false,
+                            topLeft = topLeft, size = arcSize,
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round
+                            )
                         )
-                    )
-                    drawArc(
+                        drawArc(
+                            color = accent,
+                            startAngle = -90f, sweepAngle = 360f * progress, useCenter = false,
+                            topLeft = topLeft, size = arcSize,
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round
+                            )
+                        )
+                    }
+                    Text(
+                        text = ((leftMs + 999) / 1000).coerceAtLeast(0).toString(),
+                        style = MaterialTheme.typography.labelSmall,
                         color = accent,
-                        startAngle = -90f, sweepAngle = 360f * progress, useCenter = false,
-                        topLeft = topLeft, size = arcSize,
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(
-                            stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round
-                        )
+                        maxLines = 1
+                    )
+                } else {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_autoplay),
+                        contentDescription = "自动翻页",
+                        tint = onContainer,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
-                Text(
-                    text = ((leftMs + 999) / 1000).coerceAtLeast(0).toString(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = accent,
-                    maxLines = 1
-                )
-            } else {
-                Icon(
-                    painter = painterResource(R.drawable.ic_autoplay),
-                    contentDescription = "自动翻页",
-                    tint = tint,
-                    modifier = Modifier.size(22.dp)
-                )
             }
         }
         Text(
@@ -1843,7 +1882,8 @@ private fun RowScope.AutoPageButton(
             style = MaterialTheme.typography.labelSmall,
             color = if (on) accent else tint,
             maxLines = 1, overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 3.dp)
         )
     }
 }
@@ -1872,6 +1912,23 @@ internal fun findLineFor(lines: List<PageLine>, para: Int, cs: Int): Int {
     val before = lines.indexOfLast { it.paraIndex == para && it.charStart <= cs }
     if (before >= 0) return before
     return lines.indexOfFirst { it.paraIndex == para }
+}
+
+/**
+ * 续读恢复后，滑动模式要把"第几页"折算成顶部行号（纯逻辑，便于 JVM 单测）。
+ *
+ * ⚠️ 不能直接取 `page.start`：精确续读得到的目标行常落在页中段，
+ * 取页首等于把读者往后甩一整页，之后防抖上报又把页首位置写回存档 ——
+ * 每次退出重进都往后漂。页首只在"没有精确目标"时兜底。
+ */
+internal fun restoreScrollTopLine(
+    pageIdx: Int,
+    pages: List<com.webook.watch.text.Page>,
+    exactLine: Int?
+): Int {
+    val page = pages.getOrNull(pageIdx)
+    if (exactLine != null && page != null && exactLine in page.start until page.end) return exactLine
+    return page?.start ?: 0
 }
 
 /**

@@ -44,9 +44,12 @@ object EpubImages {
                 // 先只读尺寸算采样率：这些插图动辄一两千像素宽，直接解码能吃掉几十 MB
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 zip.getInputStream(e).use { BitmapFactory.decodeStream(it, null, bounds) }
-                if (bounds.outWidth <= 0) return@use null
-                var sample = 1
-                while (bounds.outWidth / (sample * 2) >= targetW) sample *= 2
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@use null
+                // 不能只按宽度算采样：长条图（宽不高低、或宽适中但极高）按宽度
+                // 采样后总像素依然可能上千万，96MB 堆直接 OOM。统一加上总像素上限。
+                val sample = ImageSampling.computeSampleSize(
+                    bounds.outWidth, bounds.outHeight, targetW
+                )
                 val opts = BitmapFactory.Options().apply {
                     inSampleSize = sample
                     inPreferredConfig = Bitmap.Config.RGB_565   // 插图够用，内存只有 ARGB_8888 的一半

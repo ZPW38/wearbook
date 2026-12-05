@@ -179,8 +179,23 @@ object BookMerge {
         val oldIdx = old.chapter.coerceIn(0, oldChapters.lastIndex)
         val oldKey = normChapter(oldChapters[oldIdx].title)
 
-        // 1. 按标题找同一个章节
-        val hit = newChapters.indexOfFirst { normChapter(it.title) == oldKey && oldKey.isNotEmpty() }
+        /*
+         * 1. 按标题找同一个章节。
+         *
+         * ⚠️ 标题只有序号（「第一章」「Chapter 1」「12.」…）时 normChapter 会剥成空串，
+         *    此时**不能**用 `oldKey.isNotEmpty()` 把匹配关掉再走"按相对位置映射"：
+         *    纯追加的新版只是在末尾多了几章，旧章号没变，按比例映射会把读者往后甩
+         *    十几章，段号/偏移也会被清零。序号相同就是同一个章，直接按序号比即可。
+         */
+        val hit = if (oldKey.isNotEmpty()) {
+            newChapters.indexOfFirst { normChapter(it.title) == oldKey }
+        } else {
+            // 标题只有序号（normChapter 剥成空串）时，标题无法区分章节，
+            // 改按正文指纹找同一章：这样前面插了序章、章号整体后移时也能对上。
+            // 找不到（正文被改写/删掉）才退回相对位置映射。
+            val oldPrint = chapterPrint(oldChapters[oldIdx])
+            newChapters.indexOfFirst { normChapter(it.title).isEmpty() && chapterPrint(it) == oldPrint }
+        }
 
         val newIdx: Int
         val para: Int

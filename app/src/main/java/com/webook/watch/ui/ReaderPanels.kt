@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -148,15 +149,49 @@ fun PanelShell(
 
 /** 一行开关 */
 @Composable
-fun SwitchRow(label: String, checked: Boolean, tip: String? = null, onChange: (Boolean) -> Unit) {
+fun SwitchRow(
+    label: String,
+    checked: Boolean,
+    tip: String? = null,
+    /** 子项：额外缩进，圆点更小更淡，用来表示从属关系 */
+    indent: Boolean = false,
+    onChange: (Boolean) -> Unit
+) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 3.dp),
+        Modifier.fillMaxWidth()
+            .padding(start = if (indent) 22.dp else 14.dp, end = 14.dp, top = 3.dp, bottom = 3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.bodySmall)
+            // 所有行都带一个前导圆点，靠大小/浓淡/缩进区分层级
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val dot = if (indent) 4.dp else 5.dp
+                val tint = if (indent) {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                } else {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)
+                }
+                Box(
+                    Modifier
+                        .padding(end = if (indent) 8.dp else 9.dp)
+                        .size(dot)
+                        .background(tint, CircleShape)
+                )
+                Text(
+                    label,
+                    style = if (indent) MaterialTheme.typography.labelMedium
+                            else MaterialTheme.typography.bodySmall,
+                    color = if (indent) MaterialTheme.colorScheme.onSurfaceVariant
+                            else MaterialTheme.colorScheme.onSurface
+                )
+            }
             if (!tip.isNullOrBlank()) {
-                Text(tip, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    tip,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = if (indent) 12.dp else 14.dp)
+                )
             }
         }
         Switch(checked = checked, onCheckedChange = onChange)
@@ -576,8 +611,9 @@ fun OtherPanel(
         SwitchRow("点击屏幕两侧翻页", settings.tapPaging, "关闭后点击只用来开关菜单") { onMutate { tapPaging = it } }
         SwitchRow("底部状态栏", settings.showStatusBar, "正文最下方显示一条细状态栏") { onMutate { showStatusBar = it } }
         if (settings.showStatusBar) {
-            SwitchRow("  · 显示百分比", settings.statusPercent, "读到全书的百分之多少") { onMutate { statusPercent = it } }
-            SwitchRow("  · 显示时间", settings.statusTime, "显示当前时间，看书时不用退出去看表") { onMutate { statusTime = it } }
+            // 子项：靠 indent 参数真正缩进，而不是在标题里塞一个「·」假缩进
+            SwitchRow("显示百分比", settings.statusPercent, "读到全书的百分之多少", indent = true) { onMutate { statusPercent = it } }
+            SwitchRow("显示时间", settings.statusTime, "显示当前时间，看书时不用退出去看表", indent = true) { onMutate { statusTime = it } }
         }
         SwitchRow("圆屏安全边距", settings.roundScreen, "圆屏手表请打开") { onMutate { roundScreen = it }; onApplySystem() }
 

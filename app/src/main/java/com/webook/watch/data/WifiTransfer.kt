@@ -33,7 +33,8 @@ import kotlin.concurrent.thread
  */
 object WifiTransfer {
 
-    /** 单文件上限，和链接导入保持一致 */
+    /** 单文件上限，和链接导入保持一致（epub 走流式 ZipFile，不受 16MB 内存上限约束；
+     *  非 epub 的 16MB 上限由 MainActivity.onWifiUpload 在 readBytes 之前单独卡） */
     const val MAX_BYTES = 512L * 1024 * 1024
 
     /** 端口从这个区间里随机挑，避开常见的 8080/8000 等 */
@@ -153,17 +154,25 @@ object WifiTransfer {
         }
     }
 
-    /** 逐行读到空行为止（请求头结束），带上 Content-Length 供后续读 body */
+    /**
+     * 逐字节读到 CRLFCRLF 为止，再按 UTF-8 解码。
+     *
+     * ⚠️ 不能像旧版那样 `sb.append(b.toChar())` —— 那是 ISO-8859-1：
+     * 手机浏览器把 filename 以 UTF-8 字节发出（Chrome/Safari 都这样），
+     * 旧版会把「小说.epub」解成「å°è¯´.epub」，正是用户反馈的中文名乱码。
+     * 这里先攒原始字节、最后统一 UTF-8 解码，既保住 Multipart 头的 ASCII 语法，
+     * 又让中文文件名原样落地。
+     */
     private fun readHeader(input: InputStream): String? {
-        val sb = StringBuilder()
+        val buf = ByteArrayOutputStream()
         var last4 = 0
         while (true) {
             val b = input.read()
-            if (b < 0) return if (sb.isEmpty()) null else sb.toString()
-            sb.append(b.toChar())
+            if (b < 0) return if (buf.size() == 0) null else String(buf.toByteArray(), Charsets.UTF_8)
+            buf.write(b)
             last4 = (last4 shl 8) or (b and 0xff)
-            if (last4 == 0x0D0A0D0A) return sb.toString()   // \r\n\r\n
-            if (sb.length > 32 * 1024) return null          // 防御：异常大的头
+            if (last4 == 0x0D0A0D0A) return String(buf.toByteArray(), Charsets.UTF_8)  // \r\n\r\n
+            if (buf.size() > 32 * 1024) return null          // 防御：异常大的头
         }
     }
 
@@ -213,9 +222,16 @@ object WifiTransfer {
 
             val safe = sanitize(fileName)
             val target = File(dir, safe)
+            // 这里流里紧接着的是正文第一个字节（partHeader 的 CRLFCRLF 已被 readHeader 吃掉）。
+            // copyUntilBoundary 的 needle 是 "\r\n--boundary"：它一开头就会逐字节吞正文，
+            // 直到碰见下一段的分隔符；绝不能再先 skipUntilNext —— 那会把下一个文件段的
+            // 头/正文当成「第一段正文之后的残余」吞掉，表现为「多文件只收到第 1 个」。
             val total = copyUntilBoundary(input, target, boundary)
             if (total > 0) out.add(safe to target) else target.delete()
-            if (!skipUntilNext(input, boundary)) return out
+            // 超限提前中止时分隔符没吃到，流停在这一段正文中间。
+            // 继续解析只会把残留正文当新 part、凭空生成错误文件 —— 直接停掉整个请求。
+            // 用 >= 而不是 == 是为了将来 MAX_BYTES 调整时仍成立。
+            if (total >= MAX_BYTES) return out
         }
     }
 
@@ -264,12 +280,6 @@ object WifiTransfer {
         return total
     }
 
-    /** 分隔符已被 copyUntilBoundary 吃掉，这里只处理它后面剩下的 "--"/CRLF */
-    private fun skipUntilNext(input: InputStream, boundary: String): Boolean {
-        val after = readLineBytes(input) ?: return false
-        return !String(after, Charsets.ISO_8859_1).startsWith("--")
-    }
-
     /** 一直读到 needle 出现为止 */
     private fun skipUntil(input: InputStream, needle: ByteArray): Boolean {
         var matched = 0
@@ -308,10 +318,18 @@ object WifiTransfer {
     fun sanitize(name: String): String {
         val base = name.substringAfterLast('/').substringAfterLast('\\')
         val cleaned = base
-            .filter { it.code >= 0x20 && it != '\u007f' && it !in "/\\:*?\"<>|" }
+            // 过滤控制字符 + Unicode 空白/零宽字符（它们 trim() 去不掉，
+            // 却能造出「看起来是空名」的文件，绕过下面的 ifEmpty 兜底）
+            .filter {
+                it.code >= 0x20 && it != '\u007f' &&
+                    it !in "/\\:*?\"<>|" &&
+                    !it.isWhitespace() &&
+                    it != '\u200B' && it != '\u200C' && it != '\u200D' && it != '\uFEFF'
+            }
             .trim()
             .trimStart('.')
-        return cleaned.ifEmpty { "upload-${System.currentTimeMillis()}" }
+        if (cleaned.isEmpty() || cleaned == "..") return "upload-${System.currentTimeMillis()}"
+        return cleaned
     }
 
     /* ---------------- 响应 ---------------- */

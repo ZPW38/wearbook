@@ -31,6 +31,9 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import com.webook.watch.ui.components.DotWaveLoading
+import com.webook.watch.ui.components.WavyProgressBar
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -550,7 +553,15 @@ class MainActivity : ComponentActivity() {
                                 if (!pagesReady) {
                                     // 还在后台算：给个明确的等待态，而不是空白或卡死
                                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                        CircularProgressIndicator(strokeWidth = 2.dp)
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            DotWaveLoading(dotSize = 8.dp, gap = 8.dp)
+                                            Text(
+                                                "正在准备漫画",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(top = 10.dp)
+                                            )
+                                        }
                                     }
                                 } else ComicReader(
                                     bookTitle = meta.title,
@@ -747,17 +758,19 @@ class MainActivity : ComponentActivity() {
                             contentAlignment = Alignment.Center
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                shape = RoundedCornerShape(22.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                tonalElevation = 3.dp,
+                                shadowElevation = 8.dp
                             ) {
                                 Column(
-                                    Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+                                    Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
-                                    CircularProgressIndicator(modifier = Modifier.padding(4.dp))
+                                    DotWaveLoading(dotSize = 8.dp, gap = 8.dp)
                                     Text(
                                         "正在解析", style = MaterialTheme.typography.titleSmall,
-                                        modifier = Modifier.padding(top = 10.dp)
+                                        modifier = Modifier.padding(top = 12.dp)
                                     )
                                     Text(
                                         nm, style = MaterialTheme.typography.labelSmall,
@@ -766,12 +779,18 @@ class MainActivity : ComponentActivity() {
                                         textAlign = TextAlign.Center,
                                         modifier = Modifier.padding(top = 4.dp)
                                     )
+                                    // 波浪进度条：不确定进度，但比转圈更有"在动"的感觉
+                                    WavyProgressBar(
+                                        modifier = Modifier.padding(top = 12.dp).width(120.dp),
+                                        progress = null,
+                                        strokeWidth = 3.dp
+                                    )
                                     Text(
                                         "大文件可能需要十几秒",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         textAlign = TextAlign.Center,
-                                        modifier = Modifier.padding(top = 8.dp)
+                                        modifier = Modifier.padding(top = 10.dp)
                                     )
                                 }
                             }
@@ -1322,10 +1341,25 @@ class MainActivity : ComponentActivity() {
 
     /** 手机传上来的文件：搬到长期目录后走正常导入流程 */
     private fun onWifiUpload(name: String, file: File) {
-        if (importing != null) { toast("正在导入，请稍候…"); return }
+        // 正在导入时直接 return 会让刚落地的文件永远留在 cacheDir/wifi_upload 里，
+        // 既占空间又在下次上传时同名覆盖。这里先删掉再拒收。
+        if (importing != null) {
+            runCatching { file.delete() }
+            toast("正在导入，请稍候…")
+            return
+        }
         lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val isEpub = name.endsWith(".epub", true)
+                // 非 epub 走整份 readBytes：WifiTransfer 允许 512MB，
+                // 但 BookParser 的内存上限只有 16MB，手表 96MB 堆会直接 OOM。
+                // 必须在 readBytes 之前卡住，太大直接放弃并清理落地文件。
+                if (!isEpub && file.length() > BookParser.MAX_IN_MEMORY_BYTES) {
+                    withContext(Dispatchers.Main) {
+                        toast("「$name」${file.length() / 1048576} MB，超过手表可处理的 ${BookParser.MAX_IN_MEMORY_BYTES / 1048576} MB，已跳过")
+                    }
+                    return@launch
+                }
                 val target = if (isEpub) File(keepDir(), name) else file
                 if (isEpub) file.copyTo(target, overwrite = true)
                 val bytes = if (isEpub) null else target.readBytes()
@@ -1336,6 +1370,14 @@ class MainActivity : ComponentActivity() {
                 }
             } catch (e: Throwable) {
                 withContext(Dispatchers.Main) { toast("「$name」导入失败：${friendlyError(e)}") }
+            } finally {
+                // 每个落地临时文件都必须有明确归宿：导入成功后非 epub 留在 cacheDir
+                // 供后续阅读（与扫码导入一致），失败/超限/异常一律删掉，不留孤儿。
+                if (!file.exists()) return@launch
+                val isEpub = name.endsWith(".epub", true)
+                if (!isEpub && file.length() > BookParser.MAX_IN_MEMORY_BYTES) {
+                    runCatching { file.delete() }
+                }
             }
         }
     }
@@ -1568,5 +1610,13 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
-    override fun onDestroy() { speaker.shutdown(); super.onDestroy() }
+    override fun onDestroy() {
+        // 手机传书服务是 daemon 线程，Activity 重建/销毁时不会自己停。
+        // 不在这里关：旋转屏幕/系统回收后旧服务仍在后台监听 18800~18899，
+        // 而且 wifiServer 引用随 Activity 实例丢失，用户再也关不掉（端口被占直到进程死）。
+        wifiServer?.stop()
+        wifiServer = null
+        speaker.shutdown()
+        super.onDestroy()
+    }
 }
