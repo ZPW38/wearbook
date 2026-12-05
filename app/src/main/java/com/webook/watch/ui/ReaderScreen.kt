@@ -832,17 +832,29 @@ fun ReaderScreen(
             flushAsLines()
             if (sentences.isEmpty()) return@LaunchedEffect
 
+            // 兜底定时器挂在 LaunchedEffect 的 scope 上：朗读一关，effect 取消，
+            // 所有没跑完的兜底 delay 一起被取消，不会一句一个协程地泄漏。
+            val speakScope = this
             for ((li, sentence) in sentences) {
                 if (!speaking) break
                 speakLine = page.start + li
                 // 让 onDone 把"念完这一句"接上：用一个最简的等待，念完或超时都往下走
                 kotlinx.coroutines.suspendCancellableCoroutine<Unit> { cont ->
-                    speaker.onDone = { if (cont.isActive) cont.resumeWith(Result.success(Unit)) }
-                    speaker.speak(sentence)
-                    // 兜底：引擎没回调 onDone 时按句长估算时间，别卡死
-                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
-                        delay((sentence.length * 190L).coerceIn(1200L, 12000L))
+                    // 兜底：引擎没回调 onDone 时按句长估算时间，别卡死。
+                    // 句柄用数组包一下，让 onDone 回调能取消它。
+                    val fallback = arrayOfNulls<kotlinx.coroutines.Job>(1)
+                    var done = false
+                    speaker.onDone = {
+                        done = true
+                        fallback[0]?.cancel()
                         if (cont.isActive) cont.resumeWith(Result.success(Unit))
+                    }
+                    speaker.speak(sentence)
+                    if (!done) {
+                        fallback[0] = speakScope.launch {
+                            delay((sentence.length * 190L).coerceIn(1200L, 12000L))
+                            if (cont.isActive) cont.resumeWith(Result.success(Unit))
+                        }
                     }
                 }
             }

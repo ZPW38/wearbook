@@ -82,6 +82,9 @@ class Speaker(context: Context) : TextToSpeech.OnInitListener {
     /** 按当前偏好（重新）建引擎。stop 掉旧的，旧回调凭 generation 作废。 */
     private fun rebuild() {
         generation++
+        // 捕获“本代”代际号：后台线程完成时靠它判断自己是否已被新的 rebuild 取代。
+        // 必须在 generation++ 之后取，否则拿到的是上一代的值，判断会永远误判为“已失效”。
+        val gen = generation
         stopAll()
         builtinReady = false
         systemReady = false
@@ -97,6 +100,16 @@ class Speaker(context: Context) : TextToSpeech.OnInitListener {
                 } catch (t: Throwable) {
                     Log.e(TAG, "builtin init failed", t); null
                 }
+                // 关键：把引擎赋给字段之前先验代际。构造 Speaker 后 MainActivity 立刻设
+                // engineMode / enginePackage，会连续触发多次 rebuild；晚完成的旧线程若直接
+                // 赋值，就会用过期数据覆盖 builtin/builtinReady，导致 AudioTrack 泄漏和回调错乱。
+                if (gen != generation) {
+                    // 已被新一代取代：刚建好的引擎没人接管，必须自己 shutdown 掉再退出线程，
+                    // 绝不能赋给字段。
+                    engine?.shutdown()
+                    Log.w(TAG, "stale builtin engine discarded (gen=$gen, now=$generation)")
+                    return@thread
+                }
                 if (engine != null) {
                     engine.setRate((175 * rate).toInt().coerceIn(80, 449))
                     builtin = engine
@@ -107,25 +120,53 @@ class Speaker(context: Context) : TextToSpeech.OnInitListener {
                 }
                 Log.w(TAG, "builtin unavailable, falling back to system TTS")
             }
-            initSystem()
+            // 同样要确认本代仍然有效：过期的线程不要再去创建系统引擎。
+            if (gen != generation) return@thread
+            initSystem(gen)
         }
     }
 
-    private fun initSystem() {
+    /**
+     * 创建系统 TTS 引擎。gen 是调用方（rebuild/stop）捕获的代际号。
+     * 用一个捕获了 gen 的独立 OnInitListener，而不是把 this 传进去 —— 这样每个引擎
+     * 的回调都带着“自己那一代”的标记，才不会把过期引擎的回调误认成当前的。
+     */
+    private fun initSystem(gen: Int) {
         if (!initStarted.compareAndSet(false, true)) return
+        val listener = TextToSpeech.OnInitListener { status -> onInit(status, gen) }
         try {
-            system = if (enginePackage.isNotBlank()) {
-                TextToSpeech(appContext, this, enginePackage)
+            val engine = if (enginePackage.isNotBlank()) {
+                TextToSpeech(appContext, listener, enginePackage)
             } else {
-                TextToSpeech(appContext, this)
+                TextToSpeech(appContext, listener)
             }
+            // 构造返回后才发现已被新一代取代：这个引擎没人接管，立刻 shutdown 掉，
+            // 绝不赋给 system 字段（否则会覆盖新引擎、泄漏 AudioTrack）。
+            if (gen != generation) {
+                engine.shutdown()
+                Log.w(TAG, "stale system engine discarded (gen=$gen, now=$generation)")
+                return
+            }
+            system = engine
         } catch (e: Exception) {
             Log.e(TAG, "system TTS init threw", e)
             systemReady = false
         }
     }
 
+    /** 兼容“直接把 Speaker 当 OnInitListener 用”的路径；内部统一走带代际的重载。 */
     override fun onInit(status: Int) {
+        onInit(status, generation)
+    }
+
+    private fun onInit(status: Int, gen: Int) {
+        // 回调可能迟到。只要 generation 被 stop/rebuild/shutdown 改过，
+        // 这个回调就属于已废弃的引擎：既不能置 systemReady（否则 speak() 会把
+        // 过期实例当成可用），也不能把它当成当前 system 使用。
+        if (gen != generation) {
+            Log.w(TAG, "stale system TTS init callback ignored (gen=$gen, now=$generation)")
+            return
+        }
         if (status != TextToSpeech.SUCCESS) {
             Log.w(TAG, "system TTS init status=$status")
             systemReady = false; return
@@ -135,7 +176,6 @@ class Speaker(context: Context) : TextToSpeech.OnInitListener {
         if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
             t.setLanguage(Locale.getDefault())
         }
-        val gen = generation
         t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {}
             override fun onDone(utteranceId: String?) {
@@ -174,6 +214,7 @@ class Speaker(context: Context) : TextToSpeech.OnInitListener {
      */
     fun stop() {
         generation++
+        val gen = generation
         stopAll()
         // 系统引擎：stop 之后实例可能还在偷偷播，重建一个干净的
         if (system != null) {
@@ -182,7 +223,7 @@ class Speaker(context: Context) : TextToSpeech.OnInitListener {
             systemReady = false
             val wasSystem = engineMode == "system" || !builtinReady
             if (wasSystem) initStarted.set(false)
-            if (wasSystem) initSystem()
+            if (wasSystem) initSystem(gen)
         }
     }
 

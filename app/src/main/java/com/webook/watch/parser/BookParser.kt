@@ -73,6 +73,24 @@ object BookParser {
      * 按「中文占比 - 坏字符占比×3」打分，谁更像正常中文就用谁。
      */
     fun decode(bytes: ByteArray, prefer: String? = null): String {
+        /*
+         * BOM 是最可靠的编码信号，必须先于一切猜测。
+         * UTF-16 文件如果落到下面的 UTF-8/GBK 打分，解出来全是「涓 逝世」这种
+         * 每两个字节一个汉字的乱码 —— 手机传书上传的 TXT 不少是 Windows 记事本
+         * 存成 UTF-16 的，这正是「上传的书全是乱码」的另一半原因。
+         */
+        if (bytes.size >= 3 &&
+            bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) {
+            return String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
+        }
+        if (bytes.size >= 2) {
+            if (bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte()) {
+                return String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
+            }
+            if (bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte()) {
+                return String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+            }
+        }
         if (prefer != null) {
             val s = runCatching { String(bytes, Charset.forName(prefer)) }.getOrNull()
             if (s != null && badRatio(s) < 0.05f) return s
@@ -85,8 +103,23 @@ object BookParser {
             if (!s.contains('\uFFFD')) return s
         } catch (e: Exception) { /* 下面用打分的方式兜底 */ }
         val u8 = String(bytes, Charsets.UTF_8)
-        val gbk = runCatching { String(bytes, Charset.forName("GBK")) }.getOrNull() ?: return u8
-        return if (legibility(u8) >= legibility(gbk)) u8 else gbk
+        /*
+         * 候选按「能表示的汉字范围」从小到大排：GBK 是 GB18030 的子集，
+         * 生僻字（龘、䶮、𠀾 等）只在 GB18030 里。旧实现只试 GBK，
+         * 这些字全部解成 U+FFFD —— 用户看到的「乱码」有一半是这个原因。
+         * 两个候选都参与打分，谁解出的正常中文多、替换符少就用谁。
+         */
+        val candidates = listOfNotNull(
+            runCatching { String(bytes, Charset.forName("GBK")) }.getOrNull(),
+            runCatching { String(bytes, Charset.forName("GB18030")) }.getOrNull()
+        )
+        var best = u8
+        var bestScore = legibility(u8)
+        for (c in candidates) {
+            val score = legibility(c)
+            if (score > bestScore) { best = c; bestScore = score }
+        }
+        return best
     }
 
     /** 取样 2 万字算「像不像正常中文」，够用又快 */
@@ -98,9 +131,12 @@ object BookParser {
         for (i in 0 until n) {
             val c = s[i]
             if (c == '\uFFFD') bad++
-            else if (c.code in 0x4E00..0x9FFF) cn++
+            // 扩展 A 区（0x3400..0x4DBF）也是汉字，生僻人名/地名大量落在这里。
+            // 旧版只认基本区，导致 GB18030 解出的「䶮」不算分，反而被 GBK 乱码比下去。
+            else if (c.code in 0x3400..0x9FFF || c.code in 0xF900..0xFAFF) cn++
         }
-        return cn.toFloat() / n - (bad.toFloat() / n) * 3f
+        // 替换符是"这个编码解不出来"的铁证，惩罚要重，压过乱码碰巧落在 CJK 区的假象
+        return cn.toFloat() / n - (bad.toFloat() / n) * 10f
     }
 
     private fun badRatio(s: String): Float {

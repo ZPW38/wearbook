@@ -10,6 +10,8 @@
  *   - 去掉 Voice / VoiceVariant / Locale 映射等本工程用不到的部分；
  *   - 合成数据不再走 Android TTS Service，而是用 AudioTrack 直接播放 PCM；
  *   - 增加 abort 机制：stop() 能真正打断正在合成的这一句（旧实现只能等它念完）。
+ *   - 修复连续 speak 串音：每个 speak 任务带独立 token，被新 speak 顶替的旧任务
+ *     其数据一律不再写 AudioTrack、也不再触发 onDone（2026）。
  *
  * 注意：JNI 符号由 native 库按 `Java_com_reecedunn_espeak_SpeechSynthesis_<名字>`
  * 静态绑定，所以**包名、类名、native 方法名都不能改**，
@@ -28,6 +30,7 @@ import android.util.Log;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
 
 public class SpeechSynthesis {
     private static final String TAG = "WearBookEspeak";
@@ -49,6 +52,16 @@ public class SpeechSynthesis {
     private int mSampleRate = 0;
     private volatile boolean mAbort = false;
     private SynthDoneCallback mDone;
+
+    // 每次 speak 分配一个递增 token；只有"当前 task"的回调才被接受。
+    // 关键：旧实现只靠一个 mAbort 标志，speak() 开头 mAbort=false 会把 worker
+    // 队列里排队的旧任务也一起"解锁"——旧句子可能在新句子期间继续写 AudioTrack
+    // 并触发 onDone。用 token 后，新 speak 一进来就抬高 mSpeakToken，旧任务无论
+    // 正在跑还是还在队列里排队，其 token 都已过期，回调会被一律丢弃。
+    private final AtomicLong mSpeakToken = new AtomicLong();
+    // nativeSynthCallback 在 native 线程被调用，记录它当前服务的 task token，
+    // 供 nativeSynthesize 返回后判断本次是否真的播完（volatile 保证跨线程可见）。
+    private volatile long mCallbackToken = -1L;
 
     /**
      * @param dataParentPath 包含 espeak-ng-data 子目录的那个目录。
@@ -140,15 +153,28 @@ public class SpeechSynthesis {
 
     /** 异步合成并播放；结束后回调 onSynthDone（主线程）。 */
     public void speak(final String text) {
+        // 先停掉上一句：native 侧取消合成 + AudioTrack 清掉已缓冲的 PCM。
+        // 注意：stop() 置 mAbort=true，下面新任务开头会重新置 false，
+        // 这样 stop() 对"上一句"生效、但对"这一句"不生效（语义不变）。
+        stop();
+
         if (!isReady() || text == null || text.isEmpty()) {
+            // 旧句已在上面被 stop() 打断（mAbort=true，其 finally 不会再回调 onDone）。
+            // 保持原有语义：空文本也要回调一次 onDone，让上层继续往下走。
             notifyDone();
             return;
         }
+        // 分配新 token 并复位 abort：此后所有旧 task 的 token 都过期，
+        // 它们的回调（包括 nativeSynthCallback）会被一律丢弃。
+        final long myToken = mSpeakToken.incrementAndGet();
         mAbort = false;
         mWorker.execute(new Runnable() {
             @Override
             public void run() {
+                // 排队期间可能已被更新的 speak 顶替，直接放弃。
+                if (myToken != mSpeakToken.get()) return;
                 try {
+                    mCallbackToken = myToken;
                     if (mTrack != null && mTrack.getPlayState() != AudioTrack.PLAYSTATE_PLAYING) {
                         mTrack.play();
                     }
@@ -156,8 +182,11 @@ public class SpeechSynthesis {
                 } catch (Throwable t) {
                     Log.e(TAG, "synthesize failed", t);
                 } finally {
-                    // 被打断的那一句不能再回调 onSynthDone：上层会把它当成"念完了"而翻页
-                    if (!mAbort) {
+                    mCallbackToken = -1L;
+                    // 被打断的那一句不能再回调 onSynthDone：上层会把它当成"念完了"而翻页。
+                    // 两个条件都要满足：①没被 stop() 打断；②仍是当前 task
+                    // （若期间来了新 speak，旧 task 的 token 已过期，不能回调）。
+                    if (!mAbort && myToken == mSpeakToken.get()) {
                         if (mTrack != null) {
                             try { mTrack.stop(); } catch (Exception ignored) { }
                         }
@@ -202,9 +231,13 @@ public class SpeechSynthesis {
         }
     }
 
-    /** 由 native 层回调：一段 PCM S16LE 单声道数据。 */
+    /** 由 native 层回调：一段 PCM S16LE 单声道数据；null 表示合成结束。 */
     private void nativeSynthCallback(byte[] audioData) {
-        if (mAbort) return;
+        // 只接受"当前 task"的回调：mAbort 或 token 过期（被新 speak 顶替）都丢弃。
+        // 这样旧句子绝不会在新句子期间继续写 AudioTrack。
+        // 注意回调线程和 speak() 可能不同，用 volatile 字段保证可见性。
+        final long token = mCallbackToken;
+        if (mAbort || token < 0 || token != mSpeakToken.get()) return;
         if (audioData == null) {
             if (mTrack != null) {
                 try { mTrack.stop(); } catch (Exception ignored) { }
