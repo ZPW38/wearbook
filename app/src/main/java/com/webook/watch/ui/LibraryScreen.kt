@@ -54,7 +54,10 @@ fun LibraryScreen(
     covers: Map<String, Bitmap?>,
     progress: Map<String, Float>,
     onOpen: (BookMeta) -> Unit,
-    onDelete: (BookMeta) -> Unit,
+    /** 长按一本书：弹出「在线更新 / 删除」菜单（由调用方画） */
+    onLongPress: (BookMeta) -> Unit,
+    /** 主界面上的「在线搜书」入口 */
+    onSearchOnline: () -> Unit,
     onImport: () -> Unit,
     /** 扫目录收书：把 Download / Books 里已经下载好的书直接收进书架 */
     onScan: () -> Unit,
@@ -97,12 +100,14 @@ fun LibraryScreen(
                         )
                     }
                 }
-                Text(
-                    "书架",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 6.dp)
-                )
+                // 圆屏中间原本的「书架」二字换成搜索入口：圆屏顶部最宽处就留给它
+                IconButton(onClick = onSearchOnline) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_search),
+                        contentDescription = "在线搜书",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 IconButton(onClick = onSettings) {
                     Icon(
                         painter = painterResource(R.drawable.ic_settings),
@@ -123,6 +128,14 @@ fun LibraryScreen(
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f).padding(start = 8.dp)
                         )
+                        // 方屏直接加在标题栏里，和扫目录、设置并排
+                        IconButton(onClick = onSearchOnline) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_search),
+                                contentDescription = "在线搜书",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                         // 扫目录收书：别的应用（下载器 / MT / 微信）已经把书放好的话，
                         // 点一下就把 Download、Books 里的新书收进来，不用一个个点导入
                         IconButton(onClick = onScan, enabled = !scanning) {
@@ -225,7 +238,7 @@ fun LibraryScreen(
                             cover = covers[b.id],
                             progress = (progress[b.id] ?: 0f).coerceIn(0f, 1f),
                             onClick = { onOpen(b) },
-                            onLongClick = { onDelete(b) },
+                            onLongClick = { onLongPress(b) },
                             modifier = Modifier.animateItem(
                                 fadeInSpec = tween(220),
                                 placementSpec = spring(stiffness = Spring.StiffnessMediumLow),

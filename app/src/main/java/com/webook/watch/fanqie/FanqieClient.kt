@@ -243,7 +243,9 @@ object FanqieClient {
 
     data class SearchBook(
         val bookId: String, val name: String, val author: String,
-        val abstract_: String, val wordCount: Long, val cover: String
+        val abstract_: String, val wordCount: Long, val cover: String,
+        /** App 端搜索接口的 serial_count：本书当前章数。0 表示接口没给（未上架/无数据），界面上不硬编「万字」。 */
+        val chapterCount: Int = 0
     )
     data class ChapterRef(val itemId: String, val title: String, val locked: Boolean)
     data class Chapter(val title: String, val xhtml: String) {
@@ -257,8 +259,15 @@ object FanqieClient {
             "count" to count.toString(), "tab_type" to "1", "search_source" to "1",
             "query_type" to "0", "passback" to "0"
         ))
-        val root = JSONObject(String(raw, Charsets.UTF_8))
+        return parseSearchBooks(String(raw, Charsets.UTF_8))
+    }
+
+    /** 解析搜索响应（纯函数，便于单测）。 */
+    fun parseSearchBooks(json: String): List<SearchBook> {
+        val root = JSONObject(json)
         val out = ArrayList<SearchBook>()
+        // 去重：同一个 bookId 可能在不同 tab / cell 里重复出现
+        val seen = HashSet<String>()
         val tabs = root.optJSONArray("search_tabs") ?: return out
         for (t in 0 until tabs.length()) {
             val data = tabs.getJSONObject(t).optJSONArray("data") ?: continue
@@ -267,9 +276,14 @@ object FanqieClient {
                 val books = cell.optJSONArray("book_data") ?: continue
                 for (b in 0 until books.length()) {
                     val o = books.getJSONObject(b)
+                    val id = o.optString("book_id")
+                    if (id.isEmpty() || !seen.add(id)) continue
                     out.add(SearchBook(
-                        o.optString("book_id"), o.optString("book_name"), o.optString("author"),
-                        o.optString("abstract"), o.optLong("word_count"), o.optString("thumb_url")
+                        id, o.optString("book_name"), o.optString("author"),
+                        o.optString("abstract"), o.optLong("word_number"), o.optString("thumb_url"),
+                        // 以前取 word_count：App 接口里没有这个字段，永远 0 —— 界面就全显示「0 万字」。
+                        // 真正有的是 word_number（字数）和 serial_count（章数）；界面只展示章数。
+                        chapterCount = o.optInt("serial_count", 0)
                     ))
                 }
             }
@@ -335,7 +349,16 @@ object FanqieClient {
         val raw = signedGet(dev, HOST_API, "/reading/reader/full/v", listOf(
             "item_id" to itemId, "book_id" to bookId
         ))
-        val root = JSONObject(String(raw, Charsets.UTF_8))
+        val text = String(raw, Charsets.UTF_8)
+        // 被限流时服务端有时回 200 但正文为空/不是 JSON；给出能看懂的提示，别把
+        // org.json 的 "End of input at character 0" 直接扔到界面上
+        if (text.isBlank()) throw RuntimeException("接口返回为空（请求过快被限流，稍后再试）")
+        val root = try {
+            JSONObject(text)
+        } catch (e: Throwable) {
+            throw RuntimeException("接口返回格式异常（可能被限流）")
+        }
+        if (root.optInt("code", 0) != 0) throw RuntimeException("接口拒绝：${root.optString("message", "code=${root.optInt("code")}")}")
         val data = root.optJSONObject("data") ?: throw RuntimeException("章节响应缺 data")
         val title = data.optString("title")
         val content = data.optString("content")

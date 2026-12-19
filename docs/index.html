@@ -627,7 +627,7 @@ body{margin:0}
         <a class="btn btn-ghost" href="https://github.com/ZPW38/wearbook">查看源码</a>
       </div>
       <p class="meta">
-        最新 <code>v1.12.0</code> · 约 4 MB（含朗读引擎）· Android 7.0+ · GPL-3.0 · 离线运行，不收集任何数据
+        最新 <code>v2.0.0</code> · 约 4 MB（含朗读引擎）· Android 7.0+ · GPL-3.0 · 离线运行，不收集任何数据
        </p>
         <div class="dl-card ripple">
           <div class="dl-row">
@@ -658,7 +658,7 @@ body{margin:0}
     <div class="stat"><b>4 MB</b><span>安装包（含朗读）</span></div>
     <div class="stat"><b>5</b><span>支持格式</span></div>
     <div class="stat"><b>0</b><span>上传的隐私</span></div>
-    <div class="stat"><b>69</b><span>单元测试</span></div>
+    <div class="stat"><b>144</b><span>单元测试</span></div>
   </div>
 
   <!-- 特点 -->
@@ -741,7 +741,7 @@ body{margin:0}
       <div class="step">
         <div>
           <b>选哪个包</b>
-          <p><code>wearbook-1.12.0-tts.apk</code>（约 4 MB）内置朗读，推荐；<code>wearbook-1.12.0-lite.apk</code>（约 1.25 MB）不带引擎。两个包签名相同，可直接互相覆盖。</p>
+          <p><code>wearbook-2.0.0-tts.apk</code>（约 4 MB）内置朗读，推荐；<code>wearbook-2.0.0-lite.apk</code>（约 1.25 MB）不带引擎。两个包签名相同，可直接互相覆盖。</p>
         </div>
       </div>
       <div class="step">
@@ -753,7 +753,7 @@ body{margin:0}
       <div class="step">
         <div>
           <b>其他安卓手表 / 手机</b>
-          <p><code>adb install -r wearbook-1.12.0-tts.apk</code></p>
+          <p><code>adb install -r wearbook-2.0.0-tts.apk</code></p>
         </div>
       </div>
       <div class="step">
@@ -841,6 +841,17 @@ body{margin:0}
     <h2>更新日志</h2>
     <p class="sub">只列最近几版。每条写清改了什么、为什么改，完整的在 <a href="https://github.com/ZPW38/wearbook/blob/main/CHANGELOG.md" style="color:var(--accent)">CHANGELOG.md</a>。</p>
     <div class="log-list">
+
+      <div class="log-item">
+        <div class="log-ver">v2.0.0 <span>在线搜书</span></div>
+        <div class="log-body">
+          <p><b>在线搜书（番茄）</b>：主界面标题栏的搜索入口（圆屏把中间「书架」二字换成搜索，方屏并排加一个图标）。搜书名 → 看章数 → 选范围 → 分组下载 → 合并成一本 EPUB 直接进书架。</p>
+          <p><b>可续传 + 出错一键重试</b>：每 20 章一组落盘；缺章先自动补（3s → 9s → 20s 三轮），仍缺时出错页点「重试下载」只补缺章。</p>
+          <p><b>书架长按菜单</b>：在线更新（保留阅读进度）／删除／取消。</p>
+          <p><b>下载记录</b>：范围、已下章数、状态一目了然，点一条继续补。</p>
+          <p class="log-fixed">修复：搜索结果永远显示「0 万字」（读了接口里不存在的字段）；现在显示「共 N 章」。</p>
+        </div>
+      </div>
 
       <div class="log-item">
         <div class="log-ver">v1.12.0 <span>双版本</span></div>

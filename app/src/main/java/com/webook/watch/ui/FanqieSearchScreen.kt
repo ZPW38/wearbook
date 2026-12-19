@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,39 +18,35 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.webook.watch.R
 import com.webook.watch.fanqie.FanqieClient
+import com.webook.watch.fanqie.FanqieHistoryStore
 import com.webook.watch.ui.components.M3Card
 
 /**
  * 在线搜书（番茄）。
  *
- * 三个状态在一个页面里：
- *   输入 → 搜索中 → 结果列表 → 选书 → 下载进度 → 完成（导入书架）
+ * 一个页面里承载：输入 → 结果列表 → 详情（选范围）→ 分组下载 → 历史记录。
  *
- * 下载做成"整章下载到本地 EPUB"再走现有的 parseAndStore：
- *   - 复用已有的 EPUB 解析 / 去重 / 更新书逻辑
- *   - 阅读器、进度、朗读、目录全部无缝可用
+ * 下载按章组落盘、补齐后自动按章序合并成一本 EPUB，再走现有的 parseAndStore：
+ * 复用已有的 EPUB 解析 / 去重 / 更新书逻辑，阅读、朗读、目录无缝可用。
  */
 @Composable
 fun FanqieSearchScreen(
-    /** 当前阶段：search / list / detail / downloading / done / error */
+    /** 当前阶段：search / list / detail / downloading / done / error / history */
     phase: String,
     query: String,
     onQueryChange: (String) -> Unit,
@@ -63,6 +58,8 @@ fun FanqieSearchScreen(
     chapters: List<FanqieClient.ChapterRef>,
     selectedFrom: Int,
     selectedTo: Int,
+    /** 选中范围里已落盘的章数（>0 表示可续传） */
+    cachedChapters: Int,
     onFromChange: (Int) -> Unit,
     onToChange: (Int) -> Unit,
     onDownload: () -> Unit,
@@ -71,8 +68,15 @@ fun FanqieSearchScreen(
     progressTotal: Int,
     statusText: String,
     error: String?,
+    /** 下载历史（失败/未完成的可点进去接着补） */
+    history: List<FanqieHistoryStore.Record>,
     onBack: () -> Unit,
-    onDismissError: () -> Unit
+    /** 出错界面的一键重试：按当前选择的书/范围（或当前搜索词）重来 */
+    onRetry: () -> Unit,
+    onDismissError: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onHistoryPick: (FanqieHistoryStore.Record) -> Unit,
+    onHistoryRemove: (FanqieHistoryStore.Record) -> Unit
 ) {
     Column(Modifier.fillMaxSize()) {
         Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -80,7 +84,7 @@ fun FanqieSearchScreen(
                 Modifier.fillMaxWidth().padding(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                androidx.compose.material3.IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
                     Icon(
                         painter = painterResource(R.drawable.ic_arrow_back),
                         contentDescription = "返回",
@@ -93,12 +97,18 @@ fun FanqieSearchScreen(
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
+                if (phase == "search" || phase == "list" || phase == "detail" || phase == "error") {
+                    TextButton(onClick = onOpenHistory, modifier = Modifier.padding(end = 4.dp)) {
+                        Text("记录", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
             }
         }
 
         when (phase) {
             "search" -> Column(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedTextField(
@@ -128,7 +138,7 @@ fun FanqieSearchScreen(
             "list" -> {
                 if (results.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("没搜到，换个词试试", style = MaterialTheme.typography.bodySmall,
+                        Text("正在搜索…", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 } else {
@@ -136,13 +146,13 @@ fun FanqieSearchScreen(
                         Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        items(results) { b ->
+                        items(results, key = { it.bookId + "|" + it.name }) { b ->
                             M3Card(onClick = { onPick(b) }, modifier = Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                                     Text(b.name, style = MaterialTheme.typography.bodyMedium,
                                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     Text(
-                                        "${b.author} · ${b.wordCount / 10000} 万字",
+                                        "${b.author} · ${if (b.chapterCount > 0) "共 ${b.chapterCount} 章" else "章数以目录为准"}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(top = 2.dp)
@@ -175,13 +185,28 @@ fun FanqieSearchScreen(
                             RangeStepper("起", selectedFrom + 1, total) { v -> onFromChange(v - 1) }
                             RangeStepper("止", selectedTo + 1, total) { v -> onToChange(v - 1) }
                         }
+                        if (cachedChapters > 0) {
+                            Text("已有 $cachedChapters 章缓存在本机，点继续只补缺的",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary)
+                        }
                         Button(
                             onClick = onDownload,
                             modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
                         ) {
-                            Text("下载并导入（${selectedTo - selectedFrom + 1} 章）",
-                                style = MaterialTheme.typography.labelMedium)
+                            val n = selectedTo - selectedFrom + 1
+                            Text(
+                                if (cachedChapters >= n) "合并并导入（$n 章）"
+                                else if (cachedChapters > 0) "继续下载（还缺 ${n - cachedChapters} 章）"
+                                else "下载并导入（$n 章）",
+                                style = MaterialTheme.typography.labelMedium
+                            )
                         }
+                        Text(
+                            "缺的章会自动重试；全部齐全才合并成一本。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     } else {
                         Text("正在拉取目录…", style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -194,7 +219,8 @@ fun FanqieSearchScreen(
             }
 
             "downloading" -> Column(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text("正在下载", style = MaterialTheme.typography.titleSmall)
@@ -209,10 +235,69 @@ fun FanqieSearchScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                Text("返回会暂停；已落盘的章不会丢，可在「记录」里继续。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+
+            "history" -> {
+                if (history.isEmpty()) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("还没有下载记录", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                } else {
+                    LazyColumn(
+                        Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(history, key = { it.bookId }) { r ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                onClick = { onHistoryPick(r) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    Modifier.padding(start = 12.dp, end = 2.dp, top = 7.dp, bottom = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(r.title, style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            "${stateLabel(r)} · ${r.downloaded}/${r.to - r.from + 1} 章",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (r.state == "failed") MaterialTheme.colorScheme.error
+                                                    else if (r.state == "done") MaterialTheme.colorScheme.primary
+                                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(top = 2.dp)
+                                        )
+                                        Text(
+                                            "第 ${r.from + 1}-${r.to + 1} 章" + if (r.message.isNotBlank()) " · ${r.message}" else "",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2, overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    IconButton(onClick = { onHistoryRemove(r) }, modifier = Modifier.size(34.dp)) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_close),
+                                            contentDescription = "删除记录 ${r.title}",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             else -> Column(
-                Modifier.fillMaxWidth().padding(16.dp),
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -224,17 +309,37 @@ fun FanqieSearchScreen(
                     Text(error, style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.error)
                 }
+                if (phase == "done" && statusText.isNotBlank()) {
+                    Text(statusText, style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 if (phase != "done") {
-                    Button(onClick = onDismissError) { Text("知道了", style = MaterialTheme.typography.labelMedium) }
+                    Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (selected != null && chapters.isNotEmpty()) "重试下载（只补缺章）"
+                             else if (query.isNotBlank()) "重试搜索"
+                             else "重试",
+                            style = MaterialTheme.typography.labelMedium)
+                    }
+                    val hasSelection = selected != null && chapters.isNotEmpty()
+                    TextButton(onClick = onDismissError) {
+                        Text(if (hasSelection) "回详情" else "知道了",
+                            style = MaterialTheme.typography.labelSmall)
+                    }
                 }
             }
         }
     }
 }
 
+private fun stateLabel(r: FanqieHistoryStore.Record): String = when (r.state) {
+    "done" -> "已导入"
+    "failed" -> "缺章，可续传"
+    else -> "未完成"
+}
+
 /**
  * 范围步进器：标签 + 当前值 + −/+ 两个小按钮。
- * 手表屏太小，不放大输入框；点 − / + 以 1 章为步长调整（长按不加速，简单可靠）。
+ * 手表屏太小，不放大输入框；点 − / + 以 1 章为步长调整。
  */
 @Composable
 private fun RangeStepper(label: String, value: Int, total: Int, onChange: (Int) -> Unit) {
