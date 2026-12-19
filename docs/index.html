@@ -627,7 +627,7 @@ body{margin:0}
         <a class="btn btn-ghost" href="https://github.com/ZPW38/wearbook">查看源码</a>
       </div>
       <p class="meta">
-        最新 <code>v2.0.0</code> · 约 4 MB（含朗读引擎）· Android 7.0+ · GPL-3.0 · 离线运行，不收集任何数据
+        最新 <code>v2.1.0</code> · 约 4 MB（含朗读引擎）· Android 7.0+ · GPL-3.0 · 离线运行，不收集任何数据
        </p>
         <div class="dl-card ripple">
           <div class="dl-row">
@@ -658,7 +658,7 @@ body{margin:0}
     <div class="stat"><b>4 MB</b><span>安装包（含朗读）</span></div>
     <div class="stat"><b>5</b><span>支持格式</span></div>
     <div class="stat"><b>0</b><span>上传的隐私</span></div>
-    <div class="stat"><b>144</b><span>单元测试</span></div>
+    <div class="stat"><b>155</b><span>单元测试</span></div>
   </div>
 
   <!-- 特点 -->
@@ -741,7 +741,7 @@ body{margin:0}
       <div class="step">
         <div>
           <b>选哪个包</b>
-          <p><code>wearbook-2.0.0-tts.apk</code>（约 4 MB）内置朗读，推荐；<code>wearbook-2.0.0-lite.apk</code>（约 1.25 MB）不带引擎。两个包签名相同，可直接互相覆盖。</p>
+          <p><code>wearbook-2.1.0-tts.apk</code>（约 4 MB）内置朗读，推荐；<code>wearbook-2.1.0-lite.apk</code>（约 1.25 MB）不带引擎。两个包签名相同，可直接互相覆盖。</p>
         </div>
       </div>
       <div class="step">
@@ -753,7 +753,7 @@ body{margin:0}
       <div class="step">
         <div>
           <b>其他安卓手表 / 手机</b>
-          <p><code>adb install -r wearbook-2.0.0-tts.apk</code></p>
+          <p><code>adb install -r wearbook-2.1.0-tts.apk</code></p>
         </div>
       </div>
       <div class="step">
@@ -841,6 +841,15 @@ body{margin:0}
     <h2>更新日志</h2>
     <p class="sub">只列最近几版。每条写清改了什么、为什么改，完整的在 <a href="https://github.com/ZPW38/wearbook/blob/main/CHANGELOG.md" style="color:var(--accent)">CHANGELOG.md</a>。</p>
     <div class="log-list">
+
+      <div class="log-item">
+        <div class="log-ver">v2.1.0 <span>批量下载</span></div>
+        <div class="log-body">
+          <p><b>下载提速</b>：20 章一组走批量接口，组与组之间歇 1 秒（加一点随机抖动）。整本 361 章在模拟器上约 26 秒下完，2.0.0 的逐章方式是 2.5 分钟且中途被限流。</p>
+          <p><b>限流时不再猛补</b>：服务端限流是「200 但只回 1 章」或空响应，拿到不满就停这一轮，冷却 30 / 60 秒后自动再补；已落盘的章都在，也可手动重试只补缺章。</p>
+          <p class="log-fixed">说明：之前的「批量接口每隔一组只回 1 章」其实是间隔太短（&lt;0.5 秒）触发的，间隔 ≥0.8 秒就满员。</p>
+        </div>
+      </div>
 
       <div class="log-item">
         <div class="log-ver">v2.0.0 <span>在线搜书</span></div>

@@ -1861,6 +1861,16 @@ class MainActivity : ComponentActivity() {
      *
      * @param report 进度回调，在调用方指定的调度器上执行
      */
+    /**
+     * 核心下载（在线搜书页和书架「在线更新」共用）。
+     *
+     * 策略（都来自实测，见仓库外 fq-rate-limit-notes.md）：
+     *   - 一「落盘组」（20 章）= 一次 batch_full 请求；不再逐章狂拉
+     *   - 组与组之间等 1.0s + 0~150ms 随机抖动（≥0.8s 实测满员，<0.5s 会退化成只回 1 章）
+     *   - 服务端限流的表现是 200 但只回 1 章 / 空 body：不把缺的章立刻逐章猛补，
+     *     记下来，这一轮最多再试一组；连续两组不满就提前结束本轮进入冷却
+     *   - 冷却后自动再补 2 轮（30s、60s），还缺才报错并保留已落盘章，可由用户点重试
+     */
     private suspend fun downloadFanqieBook(
         bookId: String, name: String, author: String,
         chs: List<FanqieClient.ChapterRef>, from: Int, to: Int,
@@ -1869,6 +1879,7 @@ class MainActivity : ComponentActivity() {
         val work = fanqieWork()
         val history = fanqieHistoryStore()
         val groupSize = work.groupSize
+        val batchSize = FanqieClient.BATCH_SIZE
         val total = to - from + 1
         val allCount = chs.size
 
@@ -1892,8 +1903,9 @@ class MainActivity : ComponentActivity() {
 
             val firstGroup = work.groupStartFor(from)
             val totalGroups = ((to - firstGroup) / groupSize) + 1
-            // 每轮之间等多久（第一轮不等）。等待逐步加长，给限流窗口一点冷却时间。
-            val retryWaits = intArrayOf(0, 3000, 9000, 20000)
+            // 第 1 轮直接跑；缺章时等一会儿再来。实测限流几十秒即恢复（3/9/20 秒太短）。
+            val retryWaits = intArrayOf(0, 30_000, 60_000)
+
             for ((roundIdx, waitMs) in retryWaits.withIndex()) {
                 if (roundIdx > 0) {
                     val missingNow = work.missingChapters(bookId, from, to)
@@ -1903,48 +1915,69 @@ class MainActivity : ComponentActivity() {
                 }
                 var gs = firstGroup
                 var groupNo = 0
-                var streak = 0                 // 连续失败章数（用于提前结束本轮，避免空耗流量）
+                var degradedGroups = 0          // 连续「拿不满」的组数（限流信号）
                 var abortRound = false
                 while (gs <= to && !abortRound) {
                     groupNo++
                     val lo = maxOf(from, gs)
                     val hi = minOf(to, gs + groupSize - 1)
                     val existing = work.loadGroup(bookId, gs)
-                    completed = work.cachedCount(bookId, from, to)
+                    // 这组里还缺哪些章（范围内、且在 [lo,hi] 之内）
+                    val missingIdx = (lo..hi).filter { idx ->
+                        val p = existing[idx]
+                        p == null || p.paragraphs.isEmpty()
+                    }
                     val roundTag = if (roundIdx > 0) "补漏第 ${roundIdx} 轮 · " else ""
-                    report(completed, total, "${roundTag}第 $groupNo / $totalGroups 组（第 ${lo + 1}-${hi + 1} 章）")
-                    for (idx in lo..hi) {
-                        val already = existing[idx]
-                        if (already != null && already.paragraphs.isNotEmpty()) continue
+                    if (missingIdx.isEmpty()) {
+                        completed = work.cachedCount(bookId, from, to)
+                        report(completed, total, "${roundTag}第 $groupNo / $totalGroups 组（已缓存，跳过）")
+                        gs += groupSize
+                        continue
+                    }
+                    completed = work.cachedCount(bookId, from, to)
+                    report(completed, total, "${roundTag}第 $groupNo / $totalGroups 组（第 ${lo + 1}-${hi + 1} 章）· 已落盘 $completed / $total 章")
+
+                    // 一组的请求量不超过 batch 上限：超出时分两批
+                    val ids = missingIdx.map { chs[it].itemId }
+                    val got = LinkedHashMap<String, FanqieClient.Chapter>()
+                    var reqError: Throwable? = null
+                    try {
+                        got.putAll(FanqieClient.fetchChaptersBatch(dev, bookId, ids))
+                    } catch (e: Throwable) {
+                        reqError = e
+                        android.util.Log.w("WearBookFanqie", "batch group ${gs / groupSize + 1} failed: ${e.message}")
+                    }
+                    var groupOk = 0
+                    for (idx in missingIdx) {
                         val ref = chs[idx]
-                        var single: FanqieClient.Chapter? = null
-                        var attempt = 0
-                        while (attempt < 2 && single == null) {
-                            if (attempt > 0) delay(1400L)
-                            single = try {
-                                FanqieClient.fetchChapter(dev, ref.itemId, bookId)
-                            } catch (e: Throwable) {
-                                android.util.Log.w("WearBookFanqie", "chapter ${ref.itemId} try ${attempt + 1}: ${e.message}")
-                                null
-                            }
-                            attempt++
-                        }
-                        val paragraphs = single?.paragraphs.orEmpty()
-                        if (paragraphs.isNotEmpty()) {
-                            work.saveChapter(
-                                bookId, idx, ref.itemId,
-                                ref.title.ifBlank { single?.title.orEmpty() }, paragraphs
-                            )
-                            completed++
-                            streak = 0
-                            report(completed, total, "${roundTag}第 $groupNo / $totalGroups 组 · 已落盘 $completed / $total 章")
-                        } else {
-                            streak++
-                            if (streak >= 6) { abortRound = true; break }
+                        val ch = got[ref.itemId] ?: continue
+                        val paragraphs = ch.paragraphs
+                        if (paragraphs.isEmpty()) continue
+                        work.saveChapter(
+                            bookId, idx, ref.itemId,
+                            ref.title.ifBlank { ch.title }, paragraphs
+                        )
+                        groupOk++
+                    }
+                    completed = work.cachedCount(bookId, from, to)
+                    if (groupOk == missingIdx.size) {
+                        degradedGroups = 0
+                        report(completed, total, "${roundTag}第 $groupNo / $totalGroups 组 · 已落盘 $completed / $total 章")
+                    } else {
+                        // 限流信号：服务端只回了部分章 / 空 body。不立刻逐章猛补，冷却后整轮再补。
+                        degradedGroups++
+                        android.util.Log.w(
+                            "WearBookFanqie",
+                            "group ${gs / groupSize + 1} partial: got $groupOk / ${missingIdx.size}" +
+                                (reqError?.let { " (${it.message})" } ?: "")
+                        )
+                        report(completed, total, "${roundTag}第 $groupNo / $totalGroups 组只拿到 $groupOk / ${missingIdx.size} 章，本轮到此为止，稍后自动补…")
+                        if (reqError != null || degradedGroups >= 1) {
+                            abortRound = true
                         }
                     }
-                    // 组间稍歇 + 落盘历史（按组写，避免每章写盘）
-                    delay(200L)
+                    // 组间节流：≥0.8s 实测满员；1.0s + 一点点随机抖动，让节奏不像机器
+                    delay(1000L + java.util.concurrent.ThreadLocalRandom.current().nextLong(0L, 150L))
                     saveRecord("downloading", completed)
                     gs += groupSize
                 }

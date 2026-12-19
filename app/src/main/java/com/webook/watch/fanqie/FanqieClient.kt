@@ -367,33 +367,70 @@ object FanqieClient {
         return Chapter(title, xhtml)
     }
 
-    /** 批量取章节（batch_full）。返回 itemId → Chapter。 */
-    fun fetchChapters(dev: Device, bookId: String, itemIds: List<String>): Map<String, Chapter> {
+    /**
+     * 单次批量请求最多要多少章。
+     *
+     * 实测（2026-12）：一次 30 章还能全给，50 章只回 30；为了留余量取 20，
+     * 正好等于 [FanqieWorkStore.groupSize] 的默认值 —— 一个落盘组 = 一次请求。
+     */
+    const val BATCH_SIZE = 20
+
+    /**
+     * 批量取一章组（batch_full），**只发一次请求**，组间节流由调用方负责。
+     *
+     * 返回 itemId → Chapter。只包含请求里、且拿得到内容的章；
+     * 缺的章（被限流时服务端会 200 但只给 1 章，甚至空 body）不在结果里，由调用方稍后补。
+     *
+     * ⚠️ 实测结构：`data` 是**以 itemId 为键的对象**，不是 item_data_list / item_infos。
+     * 每个值里是 {content, crypt_status, compress_status, code, ...}。
+     *
+     * ⚠️ 节奏：间隔 < 0.5s 连发会退化成只回 1 章（不是解析问题）；间隔 ≥ 0.8s 时
+     * 16~20 章一组连续发均实测满员。所以这里绝不循环猛拉，调用方每请求一组后要等。
+     */
+    fun fetchChaptersBatch(dev: Device, bookId: String, itemIds: List<String>): Map<String, Chapter> {
+        if (itemIds.isEmpty()) return emptyMap()
+        require(itemIds.size <= BATCH_SIZE) { "一组最多 $BATCH_SIZE 章，实际 ${itemIds.size}" }
+        val raw = signedGet(dev, HOST_API, "/reading/reader/batch_full/v", listOf(
+            "book_id" to bookId, "item_ids" to itemIds.joinToString(","),
+            "novel_text_type" to "1", "req_type" to "1"
+        ))
+        val text = String(raw, Charsets.UTF_8)
+        return parseBatchResponse(text, itemIds, dev.secretKey)
+    }
+
+    /**
+     * 解析 batch_full 的响应并解密正文（纯函数，便于单测）。
+     *
+     * @param itemIds 请求的章号；响应里多出来的、不在请求内的 key 会被忽略
+     * @return 只包含「请求了 + 拿到了 + 解密成功 + 有段落」的章；其余视为缺章
+     */
+    fun parseBatchResponse(text: String, itemIds: List<String>, secretKeyHex: String): Map<String, Chapter> {
+        if (text.isBlank()) throw RuntimeException("接口返回为空（请求过快被限流，稍后再试）")
+        val root = try {
+            JSONObject(text)
+        } catch (e: Throwable) {
+            throw RuntimeException("接口返回格式异常（可能被限流）")
+        }
+        if (root.optInt("code", 0) != 0) {
+            throw RuntimeException("接口拒绝：${root.optString("message", "code=${root.optInt("code")}")}")
+        }
+        val data = root.optJSONObject("data") ?: return emptyMap()
+        val requested = itemIds.toHashSet()
         val out = LinkedHashMap<String, Chapter>()
-        var i = 0
-        while (i < itemIds.size) {
-            val chunk = itemIds.subList(i, minOf(i + 8, itemIds.size))
-            val raw = signedGet(dev, HOST_API, "/reading/reader/batch_full/v", listOf(
-                "book_id" to bookId, "item_ids" to chunk.joinToString(","),
-                "novel_text_type" to "1", "req_type" to "1"
-            ))
-            val root = JSONObject(String(raw, Charsets.UTF_8))
-            /*
-             * ⚠️ 实测结构：`data` 是**以 itemId 为键的对象**，不是 item_data_list / item_infos。
-             * 每个值里是 {content, crypt_status, compress_status, code, ...}。
-             * 早先按 item_data_list 猜，导致永远解析出 0 章（下载进度卡在 0/N）。
-             */
-            val data = root.optJSONObject("data") ?: continue
-            for (k in data.keys()) {
-                val o = data.optJSONObject(k) ?: continue
-                val content = o.optString("content")
-                if (content.isEmpty() || content == "Invalid") continue
-                val xhtml = try {
-                    String(FqCrypto.decryptContent(content, dev.secretKey), Charsets.UTF_8)
-                } catch (e: Throwable) { continue }
-                out[k] = Chapter(o.optString("title"), xhtml)
+        for (k in data.keys()) {
+            if (k !in requested) continue
+            val o = data.optJSONObject(k) ?: continue
+            val content = o.optString("content")
+            if (content.isEmpty() || content == "Invalid") continue
+            val xhtml = try {
+                String(FqCrypto.decryptContent(content, secretKeyHex), Charsets.UTF_8)
+            } catch (e: Throwable) {
+                // 纯函数里不调用 android.util.Log（JVM 单测里它是会抛异常的 stub）；缺章由调用方统计
+                continue
             }
-            i += 8
+            val ch = Chapter(o.optString("title"), xhtml)
+            if (ch.paragraphs.isEmpty()) continue
+            out[k] = ch
         }
         return out
     }
