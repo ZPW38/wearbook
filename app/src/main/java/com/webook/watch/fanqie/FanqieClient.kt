@@ -245,7 +245,19 @@ object FanqieClient {
         val bookId: String, val name: String, val author: String,
         val abstract_: String, val wordCount: Long, val cover: String,
         /** App 端搜索接口的 serial_count：本书当前章数。0 表示接口没给（未上架/无数据），界面上不硬编「万字」。 */
-        val chapterCount: Int = 0
+        val chapterCount: Int = 0,
+        /**
+         * 是不是番茄上的「听书」条目。
+         *
+         * 实测（2026-12）：番茄把有声书也放进搜索、甚至排在文字原版前面；
+         * 这类条目的正文接口返回的是**语音转写（ASR）文本**，同音错字很多
+         * （如「机娘→鸡娘」「改装资格证→改装失证」），不是原版文字。
+         * 判据（任一命中）：book_type == "1"；have_stt_resource == true；
+         * 作者带「主播：」；source 不是「番茄小说」且像听书来源；read_cnt_text 含「人在听」。
+         */
+        val isAudio: Boolean = false,
+        /** 听书来源名（如「咚听有声」）；文字书为空 */
+        val sourceName: String = ""
     )
     data class ChapterRef(val itemId: String, val title: String, val locked: Boolean)
     data class Chapter(val title: String, val xhtml: String) {
@@ -278,17 +290,46 @@ object FanqieClient {
                     val o = books.getJSONObject(b)
                     val id = o.optString("book_id")
                     if (id.isEmpty() || !seen.add(id)) continue
+                    val bookType = o.optString("book_type")
+                    val src = o.optString("source")
+                    val listenText = o.optString("read_cnt_text")
+                    val isAudio = bookType == "1" ||
+                        o.optBoolean("have_stt_resource", false) ||
+                        o.optString("author").contains("主播：") ||
+                        listenText.contains("人在听") ||
+                        (src.isNotEmpty() && src != "番茄小说" && src != "原创")
                     out.add(SearchBook(
                         id, o.optString("book_name"), o.optString("author"),
                         o.optString("abstract"), o.optLong("word_number"), o.optString("thumb_url"),
                         // 以前取 word_count：App 接口里没有这个字段，永远 0 —— 界面就全显示「0 万字」。
                         // 真正有的是 word_number（字数）和 serial_count（章数）；界面只展示章数。
-                        chapterCount = o.optInt("serial_count", 0)
+                        chapterCount = o.optInt("serial_count", 0),
+                        isAudio = isAudio,
+                        sourceName = if (isAudio) src.ifEmpty { "听书" } else ""
                     ))
                 }
             }
         }
-        return out
+        // 听书（语音转写）版永远排在文字书后面，避免用户误点排在第一的转写版
+        return out.sortedBy { if (it.isAudio) 1 else 0 }   // sortedBy 是稳定排序，文字书之间保持原顺序
+    }
+
+    /**
+     * 目录响应里的 `data.book_info` 是否表明这是「听书（语音转写）」条目。
+     *
+     * 实测（2026-12）：听书条目 book_type = "1"、have_stt_resource = "true"、
+     * source 是听书平台（如「咚听有声」）；文字原版 book_type = "0"、source = "番茄小说"。
+     */
+    fun isAudioBookInfo(info: JSONObject?): Boolean {
+        if (info == null) return false
+        val type = info.optString("book_type")
+        val src = info.optString("source")
+        val stt = info.optString("have_stt_resource")
+        if (type == "1") return true
+        if (stt == "true" || info.optBoolean("have_stt_resource", false)) return true
+        if (info.optString("author").contains("主播：")) return true
+        if (src.isNotEmpty() && src != "番茄小说" && src != "原创") return true
+        return false
     }
 
     /**
@@ -299,7 +340,16 @@ object FanqieClient {
      * 而 `directory_detail/v` 是 404 —— 那是网页端旧路径，别再用。
      */
     fun fetchDirectory(dev: Device, bookId: String): List<ChapterRef> {
+        return fetchDirectoryInfo(dev, bookId).first
+    }
+
+    /**
+     * 同 [fetchDirectory]，但同时返回目录响应里的 `book_info`（可能为 null），
+     * 用于在从历史记录 / 书架在线更新进入时也能看出这本书是不是听书（转写）版。
+     */
+    fun fetchDirectoryInfo(dev: Device, bookId: String): Pair<List<ChapterRef>, JSONObject?> {
         val out = ArrayList<ChapterRef>()
+        var bookInfo: JSONObject? = null
         val raw = try {
             signedGet(dev, HOST_API, "/reading/bookapi/directory/all_items/v", listOf(
                 "book_id" to bookId
@@ -308,6 +358,7 @@ object FanqieClient {
         if (raw.isNotEmpty()) {
             val root = runCatching { JSONObject(String(raw, Charsets.UTF_8)) }.getOrNull()
             val data = root?.optJSONObject("data")
+            bookInfo = data?.optJSONObject("book_info")
             val vols = data?.optJSONArray("chapterListWithVolume")
             if (vols != null) {
                 for (v in 0 until vols.length()) {
@@ -326,14 +377,14 @@ object FanqieClient {
                 }
             }
         }
-        if (out.isNotEmpty()) return out
+        if (out.isNotEmpty()) return Pair(out, bookInfo)
         // 兜底：网页端目录（无需签名）
         val (code, data) = http("GET", "fanqienovel.com", "/api/reader/directory/detail?bookId=$bookId",
             mapOf("User-Agent" to UA_REG, "Referer" to "https://fanqienovel.com/", "Accept" to "application/json"))
-        if (code != 200) return out
-        val root = runCatching { JSONObject(String(data, Charsets.UTF_8)) }.getOrNull() ?: return out
-        val dataObj = root.optJSONObject("data") ?: return out
-        val vols = dataObj.optJSONArray("chapterListWithVolume") ?: return out
+        if (code != 200) return Pair(out, bookInfo)
+        val root = runCatching { JSONObject(String(data, Charsets.UTF_8)) }.getOrNull() ?: return Pair(out, bookInfo)
+        val dataObj = root.optJSONObject("data") ?: return Pair(out, bookInfo)
+        val vols = dataObj.optJSONArray("chapterListWithVolume") ?: return Pair(out, bookInfo)
         for (v in 0 until vols.length()) {
             val vol = vols.optJSONArray(v) ?: continue
             for (i in 0 until vol.length()) {
@@ -341,7 +392,7 @@ object FanqieClient {
                 out.add(ChapterRef(o.optString("itemId"), o.optString("title"), o.optBoolean("isChapterLock")))
             }
         }
-        return out
+        return Pair(out, bookInfo)
     }
 
     /** 取一章正文（解密后的 XHTML 字符串）。 */

@@ -31,7 +31,9 @@ class FanqieHistoryStore(private val file: File) {
         /** downloading / failed / done */
         val state: String,
         val message: String = "",
-        val updatedAt: Long = System.currentTimeMillis()
+        val updatedAt: Long = System.currentTimeMillis(),
+        /** 来源是番茄「听书（语音转写）」版（正文同音错字多）——用于在历史/在线更新时继续提醒 */
+        val isAudio: Boolean = false
     ) {
         val done: Boolean get() = state == "done"
     }
@@ -53,7 +55,8 @@ class FanqieHistoryStore(private val file: File) {
                         downloaded = o.optInt("downloaded", 0),
                         state = o.optString("state", "failed"),
                         message = o.optString("message"),
-                        updatedAt = o.optLong("updatedAt", 0L)
+                        updatedAt = o.optLong("updatedAt", 0L),
+                        isAudio = o.optBoolean("isAudio", false)
                     )
                 }.getOrNull()
             }.sortedByDescending { it.updatedAt }
@@ -88,6 +91,7 @@ class FanqieHistoryStore(private val file: File) {
                 put("total", r.totalChapters); put("from", r.from); put("to", r.to)
                 put("downloaded", r.downloaded); put("state", r.state)
                 put("message", r.message); put("updatedAt", r.updatedAt)
+                if (r.isAudio) put("isAudio", true)
             })
         }
         val target = file

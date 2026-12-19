@@ -627,7 +627,7 @@ body{margin:0}
         <a class="btn btn-ghost" href="https://github.com/ZPW38/wearbook">查看源码</a>
       </div>
       <p class="meta">
-        最新 <code>v2.1.0</code> · 约 4 MB（含朗读引擎）· Android 7.0+ · GPL-3.0 · 离线运行，不收集任何数据
+        最新 <code>v2.0.1_fix</code> · 约 4 MB（含朗读引擎）· Android 7.0+ · GPL-3.0 · 离线运行，不收集任何数据
        </p>
         <div class="dl-card ripple">
           <div class="dl-row">
@@ -658,7 +658,7 @@ body{margin:0}
     <div class="stat"><b>4 MB</b><span>安装包（含朗读）</span></div>
     <div class="stat"><b>5</b><span>支持格式</span></div>
     <div class="stat"><b>0</b><span>上传的隐私</span></div>
-    <div class="stat"><b>155</b><span>单元测试</span></div>
+    <div class="stat"><b>158</b><span>单元测试</span></div>
   </div>
 
   <!-- 特点 -->
@@ -741,7 +741,7 @@ body{margin:0}
       <div class="step">
         <div>
           <b>选哪个包</b>
-          <p><code>wearbook-2.1.0-tts.apk</code>（约 4 MB）内置朗读，推荐；<code>wearbook-2.1.0-lite.apk</code>（约 1.25 MB）不带引擎。两个包签名相同，可直接互相覆盖。</p>
+          <p><code>wearbook-2.0.1_fix-tts.apk</code>（约 4 MB）内置朗读，推荐；<code>wearbook-2.0.1_fix-lite.apk</code>（约 1.25 MB）不带引擎。两个包签名相同，可直接互相覆盖。</p>
         </div>
       </div>
       <div class="step">
@@ -753,7 +753,7 @@ body{margin:0}
       <div class="step">
         <div>
           <b>其他安卓手表 / 手机</b>
-          <p><code>adb install -r wearbook-2.1.0-tts.apk</code></p>
+          <p><code>adb install -r wearbook-2.0.1_fix-tts.apk</code></p>
         </div>
       </div>
       <div class="step">
@@ -841,6 +841,15 @@ body{margin:0}
     <h2>更新日志</h2>
     <p class="sub">只列最近几版。每条写清改了什么、为什么改，完整的在 <a href="https://github.com/ZPW38/wearbook/blob/main/CHANGELOG.md" style="color:var(--accent)">CHANGELOG.md</a>。</p>
     <div class="log-list">
+
+      <div class="log-item">
+        <div class="log-ver">v2.0.1_fix <span>听书版 / 15 秒节流</span></div>
+        <div class="log-body">
+          <p><b>听书（转写）版别再误当原文</b>：番茄搜索会把听书条目排到文字原版前面（<code>book_type=1</code>、<code>source=咚听有声</code>、<code>have_stt_resource=true</code>、作者带「主播：」）。它的正文是语音转写文本，同音错字多（机娘→鸡娘、资格证→失证），不是下载弄错的。现在这类条目在列表里<b>排在最后并红字标注「听书（转写）· 非文字原版」</b>，点下载会弹确认框：说明原因、显示来源，主按钮<b>「去搜文字版」</b>一键重搜文字原版，也可「仍要下载」或取消。实测《让你改装机娘：你让机娘上墙？》重搜第一条即文字原版（1205 章，正文干净）。</p>
+          <p><b>节流改成 15 秒</b>：2.1.0 的 1 秒组间隔在 650 章的长书上会被限流两次；按实测改成组间 <b>15 秒 + 0~1.5 秒抖动</b>，限流后的自动补缺轮次为 15s / 15s / 30s。650 章约 33 组 ≈ 8 分钟，可后台挂着，返回即暂停、已落盘不丢。</p>
+          <p class="log-fixed">单测 158 项全绿；新增听书识别 / 排序 / 文字版重搜回归 3 项。</p>
+        </div>
+      </div>
 
       <div class="log-item">
         <div class="log-ver">v2.1.0 <span>批量下载</span></div>

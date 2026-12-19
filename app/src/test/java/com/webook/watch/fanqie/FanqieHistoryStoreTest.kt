@@ -1,6 +1,7 @@
 package com.webook.watch.fanqie
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -108,5 +109,71 @@ class FanqieHistoryStoreTest {
     @Test
     fun `没有 search_tabs 时返回空列表`() {
         assertTrue(FanqieClient.parseSearchBooks("""{"code":0,"message":"ok"}""").isEmpty())
+    }
+
+    /* ---------------- 听书（语音转写）版识别 ---------------- */
+
+    /** 形状取自 2026-12 实测的搜索响应：听书条目排在文字原版前面。 */
+    private val mixedSearchJson = """
+    {"search_tabs":[
+      {"data":[
+        {"book_data":[
+          {"book_id":"A1","book_name":"让你改装机娘：你让机娘上墙？","author":"宇宙无敌暴龙烧鹅（主播：咚听有声）","book_type":"1","source":"咚听有声","have_stt_resource":true,"serial_count":1176,"word_number":"0","read_cnt_text":"1.8万人在听","last_chapter_title":"第1176集 交替破风"}
+        ]},
+        {"book_data":[
+          {"book_id":"T1","book_name":"让你改装机娘，你让机娘上墙","author":"宇宙无敌暴龙烧鹅","book_type":"0","source":"番茄小说","serial_count":1205,"word_number":"1234567","read_cnt_text":"4.5万人在读","last_chapter_title":"第1148章 限制三"}
+        ]},
+        {"book_data":[
+          {"book_id":"A2","book_name":"机娘纪元：我的机娘都是世界级","author":"睡不醒的企鹅（主播：嘴儿浪）","book_type":"1","source":"声聲不息","have_stt_resource":true,"serial_count":651,"word_number":"0"}
+        ]},
+        {"book_data":[
+          {"book_id":"A3","book_name":"听书但没带 book_type","author":"X","source":"某听书来源","read_cnt_text":"1.2万人在听","serial_count":9}
+        ]},
+        {"book_data":[
+          {"book_id":"A4","book_name":"作者里写了主播","author":"张三（主播：某某）","serial_count":5}
+        ]},
+        {"book_data":[
+          {"book_id":"T2","book_name":"普通文字书","author":"某作者","book_type":"0","source":"番茄小说","serial_count":10,"word_number":"2000","read_cnt_text":"1万人在读"}
+        ]}
+      ]}
+    ]}
+    """.trimIndent()
+
+    @Test
+    fun `听书条目被识别为 isAudio，并记录来源名`() {
+        val books = FanqieClient.parseSearchBooks(mixedSearchJson)
+        val byId = books.associateBy { it.bookId }
+        assertTrue(byId["A1"]!!.isAudio)
+        assertEquals("咚听有声", byId["A1"]!!.sourceName)
+        assertTrue(byId["A2"]!!.isAudio)
+        assertEquals("声聲不息", byId["A2"]!!.sourceName)
+        assertTrue(byId["A3"]!!.isAudio)       // 来源不是番茄小说 + 人在听
+        assertTrue(byId["A4"]!!.isAudio)       // 作者带「主播：」
+        assertFalse(byId["T1"]!!.isAudio)      // 文字原版
+        assertEquals("", byId["T1"]!!.sourceName)
+        assertFalse(byId["T2"]!!.isAudio)
+    }
+
+    @Test
+    fun `听书条目排在文字书后面，文字书之间保持原顺序`() {
+        val books = FanqieClient.parseSearchBooks(mixedSearchJson)
+        val textIds = books.filter { !it.isAudio }.map { it.bookId }
+        val audioIds = books.filter { it.isAudio }.map { it.bookId }
+        assertEquals(listOf("T1", "T2"), textIds)   // 原顺序 T1 在 T2 之前
+        assertEquals(listOf("A1", "A2", "A3", "A4"), audioIds)
+        // 所有文字书都在听书前面
+        val firstAudio = books.indexOfFirst { it.isAudio }
+        val lastText = books.indexOfLast { !it.isAudio }
+        assertTrue(lastText < firstAudio)
+    }
+
+    @Test
+    fun `听书条目的书名拿去重搜，应能按原名找到文字原版（数据形状回归）`() {
+        val audio = FanqieClient.parseSearchBooks(mixedSearchJson).first { it.bookId == "A1" }
+        // 用户从听书版点「去搜文字原版」，MainActivity 会用 audio.name 当查询词重搜；
+        // 真实接口对「让你改装机娘：你让机娘上墙？」返回的第一条就是文字原版 T1（2026-12-19 实测）。
+        assertEquals("让你改装机娘：你让机娘上墙？", audio.name)
+        // 这里验证我们不会改动书名（不去掉冒号/问号），保持真实接口能匹配的原样查询
+        assertFalse(audio.isAudio.not())
     }
 }

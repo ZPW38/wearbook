@@ -28,8 +28,8 @@
 
 | 包 | 体积 | 朗读 |
 |---|---|---|
-| `wearbook-2.1.0-tts.apk` | 约 4 MB | 内置离线引擎，手表没装 TTS 也能听 |
-| `wearbook-2.1.0-lite.apk` | 约 1.25 MB | 走系统 TTS，体积最小 |
+| `wearbook-2.0.1_fix-tts.apk` | 约 4 MB | 内置离线引擎，手表没装 TTS 也能听 |
+| `wearbook-2.0.1_fix-lite.apk` | 约 1.25 MB | 走系统 TTS，体积最小 |
 
 两个包**签名相同**，可以互相覆盖安装，书架和阅读进度都不丢。
 
@@ -49,7 +49,7 @@ v1.9.2 起改用**正式签名证书**（此前是 Android SDK 的调试证书�
 ### 其他安卓手表 / 手机
 
 ```bash
-adb install -r wearbook-2.1.0-tts.apk
+adb install -r wearbook-2.0.1_fix-tts.apk
 ```
 
 ---

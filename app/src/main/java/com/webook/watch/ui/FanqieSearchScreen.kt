@@ -157,6 +157,15 @@ fun FanqieSearchScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(top = 2.dp)
                                     )
+                                    if (b.isAudio) {
+                                        // 听书条目：正文是语音转写文本，不是原版文字。排在文字书后面，并明确标出来
+                                        Text(
+                                            "听书（转写）· 非文字原版",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.padding(top = 2.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -178,6 +187,13 @@ fun FanqieSearchScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (selected?.isAudio == true) {
+                        Text(
+                            "听书（转写）版：正文由语音转写而来，同音错字较多，不是原版文字。点「下载并导入」会先提醒，可选择去搜文字版。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                     if (total > 0) {
                         Text("下载范围（从第 ${selectedFrom + 1} 章 到第 ${selectedTo + 1} 章）",
                             style = MaterialTheme.typography.labelSmall)

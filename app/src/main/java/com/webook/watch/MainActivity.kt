@@ -94,6 +94,7 @@ import com.webook.watch.ui.CircleSafeArea
 import com.webook.watch.ui.ComicDetect
 import com.webook.watch.ui.ComicReader
 import com.webook.watch.ui.ConfirmBox
+import com.webook.watch.ui.AudioBookBox
 import com.webook.watch.ui.ComicPage
 import com.webook.watch.ui.comicPages
 import com.webook.watch.ui.DirPickerScreen
@@ -182,6 +183,8 @@ class MainActivity : ComponentActivity() {
     private var fqHistory by mutableStateOf(listOf<FanqieHistoryStore.Record>())
     /** 长按书架书弹出的菜单目标 */
     private var bookMenu by mutableStateOf<BookMeta?>(null)
+    /** 选了听书（语音转写）版时，等用户确认是否仍要下载（null = 没有待确认） */
+    private var fqAudioConfirm by mutableStateOf(false)
 
     /** 正在扫描目录收书 */
     private var scanning by mutableStateOf(false)
@@ -799,6 +802,16 @@ class MainActivity : ComponentActivity() {
                             onUpdate = { applyUpdate(offer) },
                             onKeepBoth = { keepBoth(offer) },
                             onCancel = { pendingUpdate = null }
+                        )
+                    }
+
+                    // 选了听书（语音转写）版：提醒正文是转写文本，并给「去搜文字原版」
+                    if (fqAudioConfirm) {
+                        AudioBookBox(
+                            book = fqSelected,
+                            onSearchText = { searchFanqieTextEdition() },
+                            onDownloadAnyway = { fqAudioConfirm = false; startFanqieDownloadNow() },
+                            onDismiss = { fqAudioConfirm = false }
                         )
                     }
 
@@ -1708,6 +1721,7 @@ class MainActivity : ComponentActivity() {
 
     /** 在线搜书页的返回：按当前阶段逐层退（历史→搜索，下载→详情，详情→列表，列表→搜索，搜索→上一页）。 */
     private fun fanqieBack() {
+        if (fqAudioConfirm) { fqAudioConfirm = false; return }
         when (fqPhase) {
             "history" -> fqPhase = "search"
             "downloading" -> {
@@ -1766,7 +1780,7 @@ class MainActivity : ComponentActivity() {
         val q = fqQuery.trim()
         if (q.isEmpty() || fqJob?.isActive == true) return
         // 新搜一次就把上一次选的书和目录清掉，免得搜索失败时「重试」误去下载旧书
-        fqSelected = null; fqChapters = emptyList(); fqCached = 0
+        fqSelected = null; fqChapters = emptyList(); fqCached = 0; fqAudioConfirm = false
         fqPhase = "list"; fqResults = emptyList(); fqError = null; fqStatus = "正在搜索…"
         fqJob = lifecycleScope.launch(Dispatchers.IO) {
             try {
@@ -1787,17 +1801,33 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * 选了听书（转写）版时「去搜文字原版」：用原名重搜。
+     * 实测（2026-12）：直接把听书条目的书名（含冒号/问号）拿去搜，第一条就是文字原版。
+     */
+    private fun searchFanqieTextEdition() {
+        val b = fqSelected ?: return
+        if (fqJob?.isActive == true) return
+        fqAudioConfirm = false
+        fqQuery = b.name
+        startFanqieSearch()
+    }
+
     private fun pickFanqieBook(b: FanqieClient.SearchBook) {
         if (fqJob?.isActive == true) return
         fqSelected = b; fqChapters = emptyList(); fqCached = 0; fqError = null; fqPhase = "detail"; fqStatus = "正在拉取目录…"
         fqJob = lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val dev = FanqieClient.getDevice(fanqieDir())
-                val chs = FanqieClient.fetchDirectory(dev, b.bookId)
+                val (chs, info) = FanqieClient.fetchDirectoryInfo(dev, b.bookId)
                 val cached = if (chs.isNotEmpty()) runCatching {
                     fanqieWork().cachedCount(b.bookId, 0, chs.size - 1)
                 }.getOrDefault(0) else 0
                 withContext(Dispatchers.Main) {
+                    // 目录响应里的 book_info 若显示是听书（转写）版，补上标记（搜索接口没给时也能识别）
+                    if (!b.isAudio && FanqieClient.isAudioBookInfo(info)) {
+                        fqSelected = b.copy(isAudio = true, sourceName = info?.optString("source").orEmpty().ifEmpty { "听书" })
+                    }
                     fqChapters = chs
                     fqFrom = 0
                     fqTo = if (chs.size > 1) chs.size - 1 else 0
@@ -1817,13 +1847,16 @@ class MainActivity : ComponentActivity() {
     /** 从下载历史点进来：用记录里的 bookId/范围恢复选择，目录拉回来后可直接继续补缺。 */
     private fun pickFanqieHistory(r: FanqieHistoryStore.Record) {
         if (fqJob?.isActive == true) return
-        val b = FanqieClient.SearchBook(r.bookId, r.title, r.author, "", 0, "", r.totalChapters)
+        val b = FanqieClient.SearchBook(r.bookId, r.title, r.author, "", 0, "", r.totalChapters, r.isAudio)
         fqSelected = b; fqChapters = emptyList(); fqCached = 0; fqError = null; fqPhase = "detail"; fqStatus = "正在拉取目录…"
         fqJob = lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val dev = FanqieClient.getDevice(fanqieDir())
-                val chs = FanqieClient.fetchDirectory(dev, r.bookId)
+                val (chs, info) = FanqieClient.fetchDirectoryInfo(dev, r.bookId)
                 withContext(Dispatchers.Main) {
+                    if (!b.isAudio && FanqieClient.isAudioBookInfo(info)) {
+                        fqSelected = b.copy(isAudio = true, sourceName = info?.optString("source").orEmpty().ifEmpty { "听书" })
+                    }
                     fqChapters = chs
                     if (chs.isNotEmpty()) {
                         fqFrom = r.from.coerceIn(0, chs.size - 1)
@@ -1869,11 +1902,13 @@ class MainActivity : ComponentActivity() {
      *   - 组与组之间等 1.0s + 0~150ms 随机抖动（≥0.8s 实测满员，<0.5s 会退化成只回 1 章）
      *   - 服务端限流的表现是 200 但只回 1 章 / 空 body：不把缺的章立刻逐章猛补，
      *     记下来，这一轮最多再试一组；连续两组不满就提前结束本轮进入冷却
-     *   - 冷却后自动再补 2 轮（30s、60s），还缺才报错并保留已落盘章，可由用户点重试
+     *   - 冷却后自动再补 3 轮（15s、15s、30s），还缺才报错并保留已落盘章，可由用户点重试
+     *   - 组间隔 15 秒 + 0~1.5s 抖动：1 秒间隔下 650 章的书会被限流两次；用户实测 15 秒足以避免
      */
     private suspend fun downloadFanqieBook(
         bookId: String, name: String, author: String,
         chs: List<FanqieClient.ChapterRef>, from: Int, to: Int,
+        isAudio: Boolean = false,
         report: suspend (done: Int, total: Int, status: String) -> Unit
     ) {
         val work = fanqieWork()
@@ -1890,7 +1925,7 @@ class MainActivity : ComponentActivity() {
                         bookId = bookId, title = name, author = author,
                         totalChapters = allCount, from = from, to = to,
                         downloaded = downloaded, state = state, message = message,
-                        updatedAt = System.currentTimeMillis()
+                        updatedAt = System.currentTimeMillis(), isAudio = isAudio
                     )
                 )
             }
@@ -1903,8 +1938,9 @@ class MainActivity : ComponentActivity() {
 
             val firstGroup = work.groupStartFor(from)
             val totalGroups = ((to - firstGroup) / groupSize) + 1
-            // 第 1 轮直接跑；缺章时等一会儿再来。实测限流几十秒即恢复（3/9/20 秒太短）。
-            val retryWaits = intArrayOf(0, 30_000, 60_000)
+            // 第 1 轮直接跑；缺章时等一会儿再来。
+            // 用户实测：650 章的书按 1 秒组间隔下会被限流两次；15 秒间隔足以避免，且 15 秒也是恢复所需的时间。
+            val retryWaits = intArrayOf(0, 15_000, 15_000, 30_000)
 
             for ((roundIdx, waitMs) in retryWaits.withIndex()) {
                 if (roundIdx > 0) {
@@ -1976,8 +2012,10 @@ class MainActivity : ComponentActivity() {
                             abortRound = true
                         }
                     }
-                    // 组间节流：≥0.8s 实测满员；1.0s + 一点点随机抖动，让节奏不像机器
-                    delay(1000L + java.util.concurrent.ThreadLocalRandom.current().nextLong(0L, 150L))
+                    // 组间节流：15 秒 + 0~1.5 秒随机抖动。
+                    // 1 秒间隔在短书上不出问题（361 章实测无降级组），但 650 章的书会被限流两次；
+                    // 用户实测 15 秒才稳，且不需要更长（650 章 = 33 组 ≈ 8 分钟，可后台挂着）。
+                    delay(15_000L + java.util.concurrent.ThreadLocalRandom.current().nextLong(0L, 1_500L))
                     saveRecord("downloading", completed)
                     gs += groupSize
                 }
@@ -2032,6 +2070,15 @@ class MainActivity : ComponentActivity() {
         val b = fqSelected ?: return
         val chs = fqChapters
         if (chs.isEmpty() || fqJob?.isActive == true) return
+        // 听书（语音转写）版正文是同音错字很多的转写文本，不是原版文字；先让用户知情再决定
+        if (b.isAudio) { fqAudioConfirm = true; return }
+        startFanqieDownloadNow()
+    }
+
+    private fun startFanqieDownloadNow() {
+        val b = fqSelected ?: return
+        val chs = fqChapters
+        if (chs.isEmpty() || fqJob?.isActive == true) return
         val from = fqFrom.coerceIn(0, chs.size - 1)
         val to = fqTo.coerceIn(from, chs.size - 1)
         val total = to - from + 1
@@ -2039,7 +2086,7 @@ class MainActivity : ComponentActivity() {
         fqStatus = "准备中…"
         fqJob = lifecycleScope.launch(Dispatchers.IO) {
             try {
-                downloadFanqieBook(b.bookId, b.name, b.author, chs, from, to) { done, tot, status ->
+                downloadFanqieBook(b.bookId, b.name, b.author, chs, from, to, isAudio = b.isAudio) { done, tot, status ->
                     withContext(Dispatchers.Main) {
                         fqDone = done; fqTotal = tot; fqStatus = status
                         if (done != fqCached) fqCached = done
@@ -2077,7 +2124,8 @@ class MainActivity : ComponentActivity() {
 
         fqFromLibrary = true
         fqSelected = FanqieClient.SearchBook(
-            rec.bookId, rec.title, meta.author.ifBlank { rec.author }, "", 0, "", rec.totalChapters
+            rec.bookId, rec.title, meta.author.ifBlank { rec.author }, "", 0, "", rec.totalChapters,
+            isAudio = rec.isAudio
         )
         fqChapters = emptyList()
         fqFrom = 0; fqTo = 0
@@ -2091,7 +2139,11 @@ class MainActivity : ComponentActivity() {
             var chs: List<FanqieClient.ChapterRef> = emptyList()
             try {
                 val dev = FanqieClient.getDevice(fanqieDir())
-                chs = FanqieClient.fetchDirectory(dev, rec.bookId)
+                val (chs2, info) = FanqieClient.fetchDirectoryInfo(dev, rec.bookId)
+                chs = chs2
+                if (!rec.isAudio && FanqieClient.isAudioBookInfo(info)) {
+                    withContext(Dispatchers.Main) { fqSelected = fqSelected?.copy(isAudio = true, sourceName = info?.optString("source").orEmpty().ifEmpty { "听书" }) }
+                }
                 if (chs.isEmpty()) throw RuntimeException("没拿到目录（这本书可能已下架，或网络不通）")
                 withContext(Dispatchers.Main) {
                     fqChapters = chs
@@ -2099,7 +2151,7 @@ class MainActivity : ComponentActivity() {
                     fqTotal = chs.size
                     fqStatus = "共 ${chs.size} 章，准备补下…"
                 }
-                downloadFanqieBook(rec.bookId, rec.title, rec.author.ifBlank { meta.author }, chs, 0, chs.size - 1) { done, tot, status ->
+                downloadFanqieBook(rec.bookId, rec.title, rec.author.ifBlank { meta.author }, chs, 0, chs.size - 1, isAudio = rec.isAudio || fqSelected?.isAudio == true) { done, tot, status ->
                     withContext(Dispatchers.Main) {
                         fqDone = done; fqTotal = tot; fqStatus = status; fqCached = done
                     }
