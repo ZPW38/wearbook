@@ -62,6 +62,8 @@ fun ImportMethodsScreen(
     onImportLocal: () -> Unit,
     /** 浏览手表存储：进内置文件管理器，自己翻目录找书 */
     onBrowseStorage: () -> Unit,
+    /** 在线搜书（番茄） */
+    onOpenFanqie: () -> Unit = {},
     /** 链接导入的进行中状态 / 失败原因（null = 空闲） */
     urlJob: com.webook.watch.data.UrlImport.Job?,
     onUrlImport: (String) -> Unit,
@@ -124,6 +126,14 @@ fun ImportMethodsScreen(
                 title = "浏览手表存储",
                 subtitle = "翻目录",
                 onClick = onBrowseStorage
+            )
+
+            // 在线搜书（番茄）—— 不用数据线、不用手机，手表上直接搜
+            MethodCard(
+                icon = R.drawable.ic_search,
+                title = "在线搜书",
+                subtitle = "番茄小说",
+                onClick = onOpenFanqie
             )
 
             // ④ 链接导入 —— 需要一个能直下的网址

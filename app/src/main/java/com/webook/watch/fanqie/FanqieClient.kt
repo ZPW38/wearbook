@@ -1,0 +1,398 @@
+package com.webook.watch.fanqie
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * 番茄小说 App 端接口客户端（自用）。
+ *
+ * 整条链路（由 Python 原型实测跑通）：
+ *   1. device_register   → 拿到 device_id / install_id
+ *   2. crypt/registerkey → 用主密钥解出 16 字节 secret_key（之后解密章节正文用）
+ *   3. 带 X-Khronos/X-Ladon/X-Helios/X-Argus 签名：
+ *        搜书   /reading/bookapi/search/tab/v
+ *        目录   /reading/bookapi/directory/directory_detail/v   （App 端；详见 fetchDirectory）
+ *        正文   /reading/reader/full/v  (单章) 或 batch_full/v (批量)
+ *   4. 正文 content = base64(IV + AES-CBC(gzip(xhtml)))，用 secret_key 解
+ *
+ * ⚠️ 签名常量/算法属于"随上游演进"的东西（README 也写了密钥会轮换）。
+ *    失效时先看 FqSign 的常量；如果换了算法要改 FqSign。
+ */
+object FanqieClient {
+
+    private const val HOST_API = "api5-normal-sinfonlinec.fqnovel.com"
+    private const val HOST_REG = "log.snssdk.com"
+    private const val HOST_READ = "reading.snssdk.com"
+
+    private const val UA_REG =
+        "com.dragon.read/73733 (Linux; U; Android 12; zh_CN; P30; Build/S643.217451.03386707;tt-ok/3.12.13.4-tiktok)"
+    private const val UA_APP =
+        "com.dragon.read/73733 (Linux; U; Android 12; zh_CN; P30; Build/S643.217451.03386707;tt-ok/3.12.13.4-tiktok)"
+
+    private const val VERSION_CODE = "73733"
+    private const val VERSION_NAME = "7.3.7.33"
+    private const val DEVICE_TYPE = "P30"
+    private const val DEVICE_BRAND = "HUAWEI"
+    private const val CHANNEL = "43536163a"
+    private const val OS_VERSION = "12"
+    private const val OS_API = "31"
+    private const val RESOLUTION = "1280*720"
+    private const val DPI = "240"
+    private const val ABI = "arm64-v8a"
+    private const val ROM_VERSION = "S643.217451.03386707"
+
+    // ---------------- 设备身份 ----------------
+
+    data class Device(
+        val deviceId: String,
+        val installId: String,
+        val cdid: String,
+        val openudid: String,
+        val clientudid: String,
+        val secretKey: String = ""
+    ) {
+        fun toJson(): String = JSONObject().apply {
+            put("device_id", deviceId); put("install_id", installId)
+            put("cdid", cdid); put("openudid", openudid)
+            put("clientudid", clientudid); put("secret_key", secretKey)
+        }.toString()
+
+        companion object {
+            fun fromJson(s: String): Device? = runCatching {
+                val o = JSONObject(s)
+                Device(
+                    o.getString("device_id"), o.getString("install_id"),
+                    o.optString("cdid"), o.optString("openudid"), o.optString("clientudid"),
+                    o.optString("secret_key")
+                )
+            }.getOrNull()
+        }
+    }
+
+    /** 设备身份存在 filesDir/fanqie/device.json，首次自动注册。 */
+    private fun deviceFile(dir: File) = File(dir, "device.json")
+
+    @Synchronized
+    fun getDevice(dir: File, forceNew: Boolean = false): Device {
+        dir.mkdirs()
+        if (!forceNew) {
+            val f = deviceFile(dir)
+            if (f.exists()) {
+                Device.fromJson(f.readText())?.takeIf { it.deviceId.isNotEmpty() && it.secretKey.isNotEmpty() }?.let { return it }
+            }
+        }
+        val dev = register(dir)
+        deviceFile(dir).writeText(dev.toJson())
+        return dev
+    }
+
+    private fun randomHex(n: Int): String {
+        val b = ByteArray(n); java.security.SecureRandom().nextBytes(b)
+        return FqSign.toHexLower(b)
+    }
+
+    private fun urlEnc(s: String): String = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+
+    private fun http(method: String, host: String, path: String, headers: Map<String, String>, body: ByteArray? = null, timeoutMs: Int = 30000): Pair<Int, ByteArray> {
+        val conn = URL("https://$host$path").openConnection() as HttpURLConnection
+        conn.requestMethod = method
+        conn.connectTimeout = timeoutMs
+        conn.readTimeout = timeoutMs
+        conn.instanceFollowRedirects = false
+        headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+        if (body != null) {
+            conn.doOutput = true
+            conn.outputStream.use { it.write(body) }
+        }
+        val code = conn.responseCode
+        val data = (if (code in 200..299) conn.inputStream else conn.errorStream)?.use { it.readBytes() } ?: ByteArray(0)
+        conn.disconnect()
+        return code to data
+    }
+
+    /** 注册设备，返回带 secretKey 的 Device。 */
+    fun register(dir: File): Device {
+        val now = System.currentTimeMillis()
+        val cdid = UUID.randomUUID().toString()
+        val openudid = randomHex(8)
+        val clientudid = UUID.randomUUID().toString()
+
+        val qs = "ac=wifi&channel=$CHANNEL&aid=1967&app_name=novelapp&version_code=$VERSION_CODE" +
+            "&version_name=$VERSION_NAME&device_platform=android&ssmix=a&device_type=$DEVICE_TYPE" +
+            "&device_brand=$DEVICE_BRAND&language=zh&os_api=$OS_API&os_version=$OS_VERSION" +
+            "&openudid=$openudid&manifest_version_code=$VERSION_CODE&resolution=$RESOLUTION&dpi=$DPI" +
+            "&update_version_code=$VERSION_CODE&_rticket=$now&cdid=$cdid"
+
+        val body = JSONObject().apply {
+            put("magic_tag", "ss_app_log")
+            put("header", JSONObject().apply {
+                put("display_name", "番茄小说"); put("update_version_code", 73733)
+                put("manifest_version_code", 73733); put("aid", 1967); put("channel", CHANNEL)
+                put("package", "com.dragon.read"); put("app_version", VERSION_NAME)
+                put("version_code", 73733); put("sdk_version", "3.7.2.cn"); put("os", "Android")
+                put("os_version", OS_VERSION); put("os_api", 31); put("device_model", DEVICE_TYPE)
+                put("device_brand", DEVICE_BRAND); put("device_manufacturer", DEVICE_BRAND)
+                put("cpu_abi", ABI); put("density_dpi", 240); put("resolution", "1280x720")
+                put("language", "zh"); put("timezone", 8); put("access", "wifi"); put("not_request_sender", 0)
+                put("rom_version", ROM_VERSION); put("cdid", cdid); put("openudid", openudid)
+                put("clientudid", clientudid); put("region", "CN"); put("tz_name", "Asia/Shanghai")
+                put("tz_offset", 28800); put("sim_region", "cn"); put("req_id", UUID.randomUUID().toString())
+                put("apk_first_install_time", now - 86400000L); put("is_system_app", 0); put("sdk_flavor", "china")
+            })
+            put("_gen_time", now)
+        }.toString().toByteArray(Charsets.UTF_8)
+
+        val (code, data) = http(
+            "POST", HOST_REG, "/service/2/device_register/?$qs",
+            mapOf(
+                "Content-Type" to "application/json; charset=utf-8",
+                "User-Agent" to UA_REG,
+                "Accept-Encoding" to "identity"
+            ), body
+        )
+        if (code != 200) throw RuntimeException("设备注册失败 HTTP $code")
+        val v = JSONObject(String(data, Charsets.UTF_8))
+        val did = v.optString("device_id_str").ifEmpty { v.opt("device_id")?.toString() ?: "" }
+        val iid = v.optString("install_id_str").ifEmpty { v.opt("install_id")?.toString() ?: "" }
+        if (did.isEmpty() || did == "0") throw RuntimeException("设备注册被拒：${String(data, Charsets.UTF_8).take(120)}")
+
+        val basic = Device(did, iid, cdid, openudid, clientudid)
+        val secret = registerKey(basic)
+        return basic.copy(secretKey = secret)
+    }
+
+    /**
+     * 签名的 GET 请求。参数列表会按原样拼成 query（不做 URL 编码，直接拼，
+     * 与参考实现一致——它们用 & 拼接字符串，签名也是对同一字符串算的）。
+     */
+    private fun signedGet(dev: Device, host: String, path: String, extra: List<Pair<String, String>>): ByteArray {
+        val tsMs = System.currentTimeMillis()
+        val tsSec = tsMs / 1000
+        val params = ArrayList<Pair<String, String>>().apply {
+            add("iid" to dev.installId); add("device_id" to dev.deviceId); add("ac" to "wifi")
+            add("channel" to CHANNEL); add("aid" to "1967"); add("app_name" to "novelapp")
+            add("version_code" to VERSION_CODE); add("version_name" to VERSION_NAME)
+            add("device_platform" to "android"); add("os" to "android"); add("ssmix" to "a")
+            add("device_type" to DEVICE_TYPE); add("device_brand" to DEVICE_BRAND); add("language" to "zh")
+            add("os_api" to OS_API); add("os_version" to OS_VERSION)
+            add("manifest_version_code" to VERSION_CODE); add("resolution" to RESOLUTION)
+            add("dpi" to DPI); add("update_version_code" to VERSION_CODE)
+            add("host_abi" to ABI); add("cdid" to dev.cdid); add("openudid" to dev.openudid)
+            add("_rticket" to tsMs.toString())
+            addAll(extra)
+        }
+        val qs = params.joinToString("&") { "${urlEnc(it.first)}=${urlEnc(it.second)}" }
+        val headers = mapOf(
+            "User-Agent" to UA_APP,
+            "Accept" to "application/json; charset=utf-8",
+            "Accept-Encoding" to "identity",
+            "sdk-version" to "2",
+            "passport-sdk-version" to "50564",
+            "lc" to "101",
+            "X-Ss-Req-Ticket" to tsMs.toString(),
+            "x-reading-request" to "$tsMs-${randomHex(4)}",
+            "Cookie" to "store-region=cn-zj; store-region-src=did; install_id=${dev.installId}",
+            "X-Khronos" to tsSec.toString(),
+            "X-Ladon" to FqSign.encryptLadon(tsSec, random4()),
+            "X-Helios" to FqSign.encryptLadon(tsSec, random4()),
+            "X-Argus" to FqSign.encryptArgus(qs, tsSec, dev.deviceId, VERSION_NAME, DEVICE_TYPE, OS_VERSION, java.util.Random().nextInt(0x7fffffff))
+        )
+        val (code, data) = http("GET", host, path + "?" + qs, headers)
+        if (code != 200) throw RuntimeException("请求失败 HTTP $code: ${path}")
+        return data
+    }
+
+    private fun random4(): ByteArray = ByteArray(4).also { java.security.SecureRandom().nextBytes(it) }
+
+    /** 用 device_id 换 secret_key（registerkey）。 */
+    private fun registerKey(dev: Device): String {
+        val content = FqCrypto.encryptRegisterKeyRequest(dev.deviceId)
+        val parts = listOf(
+            "aid=1967", "app_name=novelapp", "channel=0", "device_id=${dev.deviceId}",
+            "device_platform=android", "iid=${dev.installId}", "os_version=0",
+            "version_code=6.1.5.32", "version_name=6.1.5.32"
+        ).sorted()
+        val paramString = parts.joinToString("&")
+        val gz = FqCrypto.gzip(JSONObject().put("content", content).toString().toByteArray(Charsets.UTF_8))
+        val tsMs = System.currentTimeMillis()
+        val tsSec = tsMs / 1000
+        val headers = mapOf(
+            "User-Agent" to "com.dragon.read",
+            "Content-Encoding" to "gzip",
+            "Content-Type" to "application/json",
+            "X-Khronos" to tsSec.toString(),
+            "X-Ladon" to FqSign.encryptLadon(tsSec, random4()),
+            "X-Helios" to FqSign.encryptLadon(tsSec, random4()),
+            "X-Argus" to FqSign.encryptArgus(paramString, tsSec, dev.deviceId, VERSION_NAME, DEVICE_TYPE, OS_VERSION, java.util.Random().nextInt(0x7fffffff))
+        )
+        val (code, data) = http("POST", HOST_READ, "/reading/crypt/registerkey?$paramString", headers, gz)
+        if (code != 200) throw RuntimeException("registerkey 失败 HTTP $code")
+        val v = JSONObject(String(data, Charsets.UTF_8))
+        val key = v.optJSONObject("data")?.optString("key") ?: ""
+        if (key.isEmpty()) throw RuntimeException("registerkey 没有返回 key：${String(data, Charsets.UTF_8).take(120)}")
+        return FqCrypto.decryptRegisterKey(key)
+    }
+
+    // ---------------- 业务接口 ----------------
+
+    data class SearchBook(
+        val bookId: String, val name: String, val author: String,
+        val abstract_: String, val wordCount: Long, val cover: String
+    )
+    data class ChapterRef(val itemId: String, val title: String, val locked: Boolean)
+    data class Chapter(val title: String, val xhtml: String) {
+        val paragraphs: List<String> get() = parseParagraphs(xhtml)
+    }
+
+    /** 搜索书名。返回列表。 */
+    fun search(dev: Device, query: String, offset: Int = 0, count: Int = 10): List<SearchBook> {
+        val raw = signedGet(dev, HOST_API, "/reading/bookapi/search/tab/v", listOf(
+            "query" to query, "tab_name" to "store", "offset" to offset.toString(),
+            "count" to count.toString(), "tab_type" to "1", "search_source" to "1",
+            "query_type" to "0", "passback" to "0"
+        ))
+        val root = JSONObject(String(raw, Charsets.UTF_8))
+        val out = ArrayList<SearchBook>()
+        val tabs = root.optJSONArray("search_tabs") ?: return out
+        for (t in 0 until tabs.length()) {
+            val data = tabs.getJSONObject(t).optJSONArray("data") ?: continue
+            for (i in 0 until data.length()) {
+                val cell = data.getJSONObject(i)
+                val books = cell.optJSONArray("book_data") ?: continue
+                for (b in 0 until books.length()) {
+                    val o = books.getJSONObject(b)
+                    out.add(SearchBook(
+                        o.optString("book_id"), o.optString("book_name"), o.optString("author"),
+                        o.optString("abstract"), o.optLong("word_count"), o.optString("thumb_url")
+                    ))
+                }
+            }
+        }
+        return out
+    }
+
+    /**
+     * 拉目录（章节列表）。
+     *
+     * 实测（2026-12）：App 端可用的是 `/reading/bookapi/directory/all_items/v`，
+     * 返回的 data 里有 `allItemIds` 与 `chapterListWithVolume`（4000+ 章约 1.9MB）。
+     * 而 `directory_detail/v` 是 404 —— 那是网页端旧路径，别再用。
+     */
+    fun fetchDirectory(dev: Device, bookId: String): List<ChapterRef> {
+        val out = ArrayList<ChapterRef>()
+        val raw = try {
+            signedGet(dev, HOST_API, "/reading/bookapi/directory/all_items/v", listOf(
+                "book_id" to bookId
+            ))
+        } catch (e: Throwable) { ByteArray(0) }
+        if (raw.isNotEmpty()) {
+            val root = runCatching { JSONObject(String(raw, Charsets.UTF_8)) }.getOrNull()
+            val data = root?.optJSONObject("data")
+            val vols = data?.optJSONArray("chapterListWithVolume")
+            if (vols != null) {
+                for (v in 0 until vols.length()) {
+                    val vol = vols.optJSONArray(v) ?: continue
+                    for (i in 0 until vol.length()) {
+                        val o = vol.getJSONObject(i)
+                        out.add(ChapterRef(o.optString("itemId"), o.optString("title"), o.optBoolean("isChapterLock")))
+                    }
+                }
+            }
+            if (out.isEmpty()) {
+                // 只有 id 列表时，标题先留空（下载后用正文接口返回的 title 补）
+                val ids = data?.optJSONArray("allItemIds")
+                if (ids != null) for (i in 0 until ids.length()) {
+                    out.add(ChapterRef(ids.optString(i), "", false))
+                }
+            }
+        }
+        if (out.isNotEmpty()) return out
+        // 兜底：网页端目录（无需签名）
+        val (code, data) = http("GET", "fanqienovel.com", "/api/reader/directory/detail?bookId=$bookId",
+            mapOf("User-Agent" to UA_REG, "Referer" to "https://fanqienovel.com/", "Accept" to "application/json"))
+        if (code != 200) return out
+        val root = runCatching { JSONObject(String(data, Charsets.UTF_8)) }.getOrNull() ?: return out
+        val dataObj = root.optJSONObject("data") ?: return out
+        val vols = dataObj.optJSONArray("chapterListWithVolume") ?: return out
+        for (v in 0 until vols.length()) {
+            val vol = vols.optJSONArray(v) ?: continue
+            for (i in 0 until vol.length()) {
+                val o = vol.getJSONObject(i)
+                out.add(ChapterRef(o.optString("itemId"), o.optString("title"), o.optBoolean("isChapterLock")))
+            }
+        }
+        return out
+    }
+
+    /** 取一章正文（解密后的 XHTML 字符串）。 */
+    fun fetchChapter(dev: Device, itemId: String, bookId: String): Chapter {
+        val raw = signedGet(dev, HOST_API, "/reading/reader/full/v", listOf(
+            "item_id" to itemId, "book_id" to bookId
+        ))
+        val root = JSONObject(String(raw, Charsets.UTF_8))
+        val data = root.optJSONObject("data") ?: throw RuntimeException("章节响应缺 data")
+        val title = data.optString("title")
+        val content = data.optString("content")
+        if (content.isEmpty() || content == "Invalid") throw RuntimeException("章节内容无效（可能被锁或接口变了）")
+        val xhtml = if (content.startsWith("<")) content else String(FqCrypto.decryptContent(content, dev.secretKey), Charsets.UTF_8)
+        return Chapter(title, xhtml)
+    }
+
+    /** 批量取章节（batch_full）。返回 itemId → Chapter。 */
+    fun fetchChapters(dev: Device, bookId: String, itemIds: List<String>): Map<String, Chapter> {
+        val out = LinkedHashMap<String, Chapter>()
+        var i = 0
+        while (i < itemIds.size) {
+            val chunk = itemIds.subList(i, minOf(i + 8, itemIds.size))
+            val raw = signedGet(dev, HOST_API, "/reading/reader/batch_full/v", listOf(
+                "book_id" to bookId, "item_ids" to chunk.joinToString(","),
+                "novel_text_type" to "1", "req_type" to "1"
+            ))
+            val root = JSONObject(String(raw, Charsets.UTF_8))
+            /*
+             * ⚠️ 实测结构：`data` 是**以 itemId 为键的对象**，不是 item_data_list / item_infos。
+             * 每个值里是 {content, crypt_status, compress_status, code, ...}。
+             * 早先按 item_data_list 猜，导致永远解析出 0 章（下载进度卡在 0/N）。
+             */
+            val data = root.optJSONObject("data") ?: continue
+            for (k in data.keys()) {
+                val o = data.optJSONObject(k) ?: continue
+                val content = o.optString("content")
+                if (content.isEmpty() || content == "Invalid") continue
+                val xhtml = try {
+                    String(FqCrypto.decryptContent(content, dev.secretKey), Charsets.UTF_8)
+                } catch (e: Throwable) { continue }
+                out[k] = Chapter(o.optString("title"), xhtml)
+            }
+            i += 8
+        }
+        return out
+    }
+
+    /** 把 App 端 xhtml 拆成段落列表（给 EPUB 用）。 */
+    fun parseParagraphs(xhtml: String): List<String> {
+        val res = ArrayList<String>()
+        val reP = Regex("<p[^>]*>(.*?)</p>", RegexOption.DOT_MATCHES_ALL)
+        for (m in reP.findAll(xhtml)) {
+            val t = stripTags(m.groupValues[1]).trim()
+            if (t.isNotEmpty()) res.add(t)
+        }
+        if (res.isEmpty()) {
+            val t = stripTags(xhtml).trim()
+            if (t.isNotEmpty()) res.add(t)
+        }
+        return res
+    }
+
+    private fun stripTags(s: String): String = s
+        .replace(Regex("<blk[^>]*>"), "").replace("</blk>", "")
+        .replace(Regex("<[^>]+>"), "")
+        .replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+        .replace("&quot;", "\"").replace("&#39;", "'")
+}

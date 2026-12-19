@@ -82,6 +82,8 @@ import com.webook.watch.parser.BookParser
 import com.webook.watch.parser.ParsedBook
 import com.webook.watch.parser.SUPPORTED_EXT
 import com.webook.watch.tts.Speaker
+import com.webook.watch.fanqie.FanqieClient
+import com.webook.watch.ui.FanqieSearchScreen
 import com.webook.watch.ui.FmEntry
 import com.webook.watch.ui.ImportScreen
 import com.webook.watch.ui.ImportMethodsScreen
@@ -99,6 +101,7 @@ import com.webook.watch.ui.UpdateDialog
 import com.webook.watch.ui.SettingsScreen
 import com.webook.watch.ui.theme.WearBookTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -154,6 +157,20 @@ class MainActivity : ComponentActivity() {
 
     /** 链接导入的进度（null = 没在下）；带 error 就是下失败了，界面会显示原因 */
     private var urlJob by mutableStateOf<UrlImport.Job?>(null)
+
+    /* ---------------- 在线搜书（番茄） ---------------- */
+    private var fqPhase by mutableStateOf("search")          // search / list / detail / downloading / done / error
+    private var fqQuery by mutableStateOf("")
+    private var fqResults by mutableStateOf(listOf<FanqieClient.SearchBook>())
+    private var fqSelected by mutableStateOf<FanqieClient.SearchBook?>(null)
+    private var fqChapters by mutableStateOf(listOf<FanqieClient.ChapterRef>())
+    private var fqFrom by mutableStateOf(0)
+    private var fqTo by mutableStateOf(0)
+    private var fqDone by mutableStateOf(0)
+    private var fqTotal by mutableStateOf(0)
+    private var fqStatus by mutableStateOf("")
+    private var fqError by mutableStateOf<String?>(null)
+    private var fqJob by mutableStateOf<kotlinx.coroutines.Job?>(null)
 
     /** 正在扫描目录收书 */
     private var scanning by mutableStateOf(false)
@@ -374,6 +391,13 @@ class MainActivity : ComponentActivity() {
         // 调试用：adb shell am start --es screen import 可直接跳到指定页面。
         // 只在 debug 构建里生效（release 里下面这行会被 R8 当成常量折叠掉）。
         intent?.getStringExtra("screen")?.takeIf { it.isNotBlank() }?.let { screen = it }
+        // 调试：am start --es fq 剑来 直接带着查询词进在线搜书。
+        // 手表模拟器没有中文输入法，手敲中文不现实；只影响带参数的调试启动，正式使用不受影响。
+        intent?.getStringExtra("fq")?.takeIf { it.isNotBlank() }?.let {
+            fqQuery = it
+            fqPhase = "search"
+            screen = "fanqie"
+        }
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
         applySystemSettings()        // 常亮 / 状态栏 / 屏幕方向 / 亮度
@@ -677,6 +701,7 @@ class MainActivity : ComponentActivity() {
                                     ensureStoragePermission()
                                     screen = "import"
                                 },
+                                onOpenFanqie = { openFanqieSearch() },
                                 urlJob = urlJob,
                                 onUrlImport = { startUrlImport(it) },
                                 onUrlDismiss = { urlJob = null },
@@ -687,6 +712,31 @@ class MainActivity : ComponentActivity() {
                             )
 
                             // 二维码页：全屏只放一个码，手机扫一下就能打开传书页面
+                            "fanqie" -> FanqieSearchScreen(
+                                phase = fqPhase,
+                                query = fqQuery,
+                                onQueryChange = { fqQuery = it },
+                                results = fqResults,
+                                onSearch = { startFanqieSearch() },
+                                onPick = { b -> pickFanqieBook(b) },
+                                selected = fqSelected,
+                                chapters = fqChapters,
+                                selectedFrom = fqFrom,
+                                selectedTo = fqTo,
+                                onFromChange = { v -> if (fqChapters.isNotEmpty()) { fqFrom = v.coerceIn(0, fqTo) } },
+                                onToChange = { v -> if (fqChapters.isNotEmpty()) { fqTo = v.coerceIn(fqFrom, fqChapters.size - 1) } },
+                                onDownload = { startFanqieDownload() },
+                                progressDone = fqDone,
+                                progressTotal = fqTotal,
+                                statusText = fqStatus,
+                                error = fqError,
+                                onBack = {
+                                    fqJob?.cancel()
+                                    screen = "importmethods"
+                                },
+                                onDismissError = { fqPhase = "search"; fqError = null }
+                            )
+
                             "qr" -> QrTransferScreen(
                                 url = qrUrl(),
                                 onBack = { screen = "import" }
@@ -922,6 +972,8 @@ class MainActivity : ComponentActivity() {
             // 漏了这一支会掉进下面的 else，变成「再按一次退出」—— 看起来像返回键失灵。
             "pickdir" -> { screen = "settings" }
             // 二维码页是从导入页点进来的，返回就回导入页（不是回书架）
+            // 在线搜书是从导入方式页进来的，返回回导入方式页
+            "fanqie" -> { fqJob?.cancel(); screen = "importmethods" }
             "qr" -> { screen = "import" }
             // 导入方式页可能来自书架加号，也可能来自导入页的上方入口
             "importmethods" -> {
@@ -1581,6 +1633,158 @@ class MainActivity : ComponentActivity() {
     }
 
     /** 分享导入进来的 epub 留档目录（外部私有目录，不需要任何权限） */
+    /* ---------------- 在线搜书（番茄） ---------------- */
+
+    private fun fanqieDir(): File = File(filesDir, "fanqie").apply { mkdirs() }
+
+    private fun openFanqieSearch() {
+        fqPhase = "search"; fqError = null; fqResults = emptyList(); fqChapters = emptyList()
+        screen = "fanqie"
+    }
+
+    private fun startFanqieSearch() {
+        val q = fqQuery.trim()
+        if (q.isEmpty() || fqJob?.isActive == true) return
+        fqPhase = "list"; fqResults = emptyList(); fqError = null; fqStatus = "正在搜索…"
+        fqJob = lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val dev = FanqieClient.getDevice(fanqieDir())
+                val list = FanqieClient.search(dev, q, 0, 20)
+                withContext(Dispatchers.Main) {
+                    fqResults = list
+                    if (list.isEmpty()) { fqPhase = "search"; fqError = "没搜到「$q」" }
+                }
+            } catch (e: Throwable) {
+                withContext(Dispatchers.Main) { fqPhase = "search"; fqError = "搜索失败：${e.message ?: "网络错误"}" }
+            }
+        }
+    }
+
+    private fun pickFanqieBook(b: FanqieClient.SearchBook) {
+        if (fqJob?.isActive == true) return
+        fqSelected = b; fqChapters = emptyList(); fqError = null; fqPhase = "detail"; fqStatus = "正在拉取目录…"
+        fqJob = lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val dev = FanqieClient.getDevice(fanqieDir())
+                val chs = FanqieClient.fetchDirectory(dev, b.bookId)
+                withContext(Dispatchers.Main) {
+                    fqChapters = chs
+                    fqFrom = 0
+                    fqTo = if (chs.size > 1) chs.size - 1 else 0
+                    if (chs.isEmpty()) fqError = "没拿到目录，这本书可能已下架"
+                }
+            } catch (e: Throwable) {
+                withContext(Dispatchers.Main) { fqError = "目录获取失败：${e.message ?: "网络错误"}" }
+            }
+        }
+    }
+
+    private fun startFanqieDownload() {
+        val b = fqSelected ?: return
+        val chs = fqChapters
+        if (chs.isEmpty() || fqJob?.isActive == true) return
+        val from = fqFrom.coerceIn(0, chs.size - 1)
+        val to = fqTo.coerceIn(from, chs.size - 1)
+        /*
+         * 单次上限 50 章：一本连载几千章，全量下要跑二三十分钟，
+         * 手表一锁屏/切后台就可能被系统掐掉，白下。分段下、每段都是完整可读的书。
+         */
+        val maxChapters = 50
+        val realTo = if (to - from + 1 > maxChapters) from + maxChapters - 1 else to
+        fqPhase = "downloading"; fqDone = 0; fqTotal = realTo - from + 1; fqError = null
+        fqStatus = "准备中…（本次最多 $maxChapters 章）"
+        fqJob = lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val dev = FanqieClient.getDevice(fanqieDir())
+                val chapters = ArrayList<com.webook.watch.data.Chapter>()
+                /*
+                 * 逐章下载，不用 batch_full。
+                 *
+                 * 实测（2026-12）：批量接口每隔一组只返回 1 章（8→1→8→1…），
+                 * 是服务端的分包/限流行为，不是解析问题。逐章接口稳定（每章 ~13KB、0.4s），
+                 * 进度可预期，也不会因为一批里缺几章就去跑 8 次单章回退。
+                 */
+                var i = from
+                var failed = 0
+                while (i <= realTo) {
+                    val ref = chs[i]
+                    withContext(Dispatchers.Main) {
+                        fqStatus = "第 ${i - from + 1} / ${realTo - from + 1} 章"
+                    }
+                    var single: FanqieClient.Chapter? = null
+                    var attempt = 0
+                    while (attempt < 3 && single == null) {
+                        if (attempt > 0) delay(900L * attempt)
+                        single = try {
+                            FanqieClient.fetchChapter(dev, ref.itemId, b.bookId)
+                        } catch (e: Throwable) {
+                            android.util.Log.w("WearBookFanqie", "chapter ${ref.itemId} try ${attempt + 1}: ${e.message}")
+                            null
+                        }
+                        attempt++
+                    }
+                    if (single != null && single.paragraphs.isNotEmpty()) {
+                        chapters.add(
+                            com.webook.watch.data.Chapter(
+                                ref.title.ifBlank { single.title }, single.paragraphs
+                            )
+                        )
+                    } else {
+                        failed++
+                        android.util.Log.w(
+                            "WearBookFanqie",
+                            "chapter ${ref.itemId} unusable: parsed=${single?.paragraphs?.size} title=${single?.title}"
+                        )
+                    }
+                    i++
+                    withContext(Dispatchers.Main) { fqDone = chapters.size }
+                }
+                if (chapters.isEmpty()) {
+                    throw RuntimeException("没下载到任何章节（接口可能失效或被限流）")
+                }
+                withContext(Dispatchers.Main) {
+                    fqStatus = if (failed > 0) "已下载 ${chapters.size} 章（${failed} 章失败），正在生成 EPUB…"
+                               else "正在生成 EPUB（${chapters.size} 章）…"
+                }
+                val safeName = (b.name + " 第" + (from + 1) + "-" + (realTo + 1) + "章")
+                    .replace(Regex("[\\\\/:*?\"<>|\\n\\r\\t]"), " ").trim().take(72).ifBlank { "fanqie" }
+                /*
+                 * ⚠️ 先写到**内部存储**（filesDir），再复制到书架目录。
+                 * /storage/emulated/0/Android/data/... 是 FUSE 路径，
+                 * ZipOutputStream 逐条写会阻塞（模拟器上实测写 50 章时永久卡住）。
+                 */
+                val tmpEpub = File(File(filesDir, "tmp").apply { mkdirs() }, "$safeName.epub")
+                com.webook.watch.fanqie.EpubBuilder.write(
+                    tmpEpub,
+                    com.webook.watch.fanqie.EpubBuilder.Book(
+                        title = b.name + "（第${from + 1}-${realTo + 1}章）",
+                        author = b.author,
+                        chapters = chapters
+                    )
+                )
+                val epub = File(keepDir(), "$safeName.epub")
+                runCatching {
+                    tmpEpub.inputStream().use { input ->
+                        epub.outputStream().use { out -> input.copyTo(out) }
+                    }
+                    tmpEpub.delete()
+                }.onFailure { android.util.Log.w("WearBookFanqie", "copy to keepDir failed: ${it.message}") }
+                val useFile = if (epub.exists() && epub.length() > 0) epub else tmpEpub
+                val outcome = parseAndStore(useFile.name, null, useFile)
+                finishImport(outcome)
+                withContext(Dispatchers.Main) {
+                    fqPhase = "done"
+                    fqStatus = "已导入 ${chapters.size} 章" + if (failed > 0) "（${failed} 章失败已跳过）" else ""
+                }
+            } catch (e: Throwable) {
+                withContext(Dispatchers.Main) {
+                    fqPhase = "error"
+                    fqError = "下载失败：${e.message ?: "网络错误"}"
+                }
+            }
+        }
+    }
+
     private fun keepDir(): File {
         val d = File(appBooksDir(), "books")
         if (!d.exists()) d.mkdirs()

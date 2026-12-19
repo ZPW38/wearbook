@@ -202,5 +202,11 @@ dependencies {
     implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.compose.material:material-icons-extended")
     debugImplementation("androidx.compose.ui:ui-tooling")
-    testImplementation("junit:junit:4.13.2")     // 分页与解析逻辑的 JVM 单测
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")    // 单测里补上 Android 自带的 org.json（JVM 上是 stub）     // 分页与解析逻辑的 JVM 单测
+}
+
+// 把 -Dfq.live=1 透传给测试 JVM（默认不传，live 测试自动 SKIP，不消耗网络）
+tasks.withType<Test>().configureEach {
+    System.getProperty("fq.live")?.let { systemProperty("fq.live", it) }
 }
