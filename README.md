@@ -31,6 +31,8 @@
 | `wearbook-2.0.2-tts.apk` | 约 4 MB | 内置离线引擎，手表没装 TTS 也能听 |
 | `wearbook-2.0.2-lite.apk` | 约 1.25 MB | 走系统 TTS，体积最小 |
 
+> 附 60 秒横屏宣传片：[wearbook-2.0.2-promo.mp4](https://github.com/ZPW38/wearbook/releases/download/v2.0.2/wearbook-2.0.2-promo.mp4)（1920×1080，约 20 MB）。
+
 两个包**签名相同**，可以互相覆盖安装，书架和阅读进度都不丢。
 
 ### ⚠️ 从旧版升级必须先卸载
