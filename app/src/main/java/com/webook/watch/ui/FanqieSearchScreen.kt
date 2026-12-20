@@ -76,7 +76,9 @@ fun FanqieSearchScreen(
     onDismissError: () -> Unit,
     onOpenHistory: () -> Unit,
     onHistoryPick: (FanqieHistoryStore.Record) -> Unit,
-    onHistoryRemove: (FanqieHistoryStore.Record) -> Unit
+    onHistoryRemove: (FanqieHistoryStore.Record) -> Unit,
+    /** true = 这次是书架长按「在线更新」的全屏流程（只补新章；出错时重试/返回走更新专用路径） */
+    onlineUpdate: Boolean = false
 ) {
     Column(Modifier.fillMaxSize()) {
         Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -239,7 +241,7 @@ fun FanqieSearchScreen(
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("正在下载", style = MaterialTheme.typography.titleSmall)
+                Text(if (onlineUpdate) "正在在线更新" else "正在下载", style = MaterialTheme.typography.titleSmall)
                 Text(statusText, style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (progressTotal > 0) {
@@ -251,7 +253,9 @@ fun FanqieSearchScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Text("返回会暂停；已落盘的章不会丢，可在「记录」里继续。",
+                Text(
+                    if (onlineUpdate) "只补下书架里还没有的新章；旧章不重下。返回会暂停，已下好的新章不会丢，再长按「在线更新」可继续。"
+                    else "返回会暂停；已落盘的章不会丢，可在「记录」里继续。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -331,14 +335,15 @@ fun FanqieSearchScreen(
                 }
                 if (phase != "done") {
                     Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (selected != null && chapters.isNotEmpty()) "重试下载（只补缺章）"
+                        Text(if (onlineUpdate) "重试更新（只补缺章）"
+                             else if (selected != null && chapters.isNotEmpty()) "重试下载（只补缺章）"
                              else if (query.isNotBlank()) "重试搜索"
                              else "重试",
                             style = MaterialTheme.typography.labelMedium)
                     }
                     val hasSelection = selected != null && chapters.isNotEmpty()
                     TextButton(onClick = onDismissError) {
-                        Text(if (hasSelection) "回详情" else "知道了",
+                        Text(if (onlineUpdate) "回书架" else if (hasSelection) "回详情" else "知道了",
                             style = MaterialTheme.typography.labelSmall)
                     }
                 }

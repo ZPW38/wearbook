@@ -27,10 +27,13 @@ import androidx.compose.ui.unit.dp
 import com.webook.watch.data.BookMeta
 
 /**
- * 书架长按一本书弹出的操作菜单：在线更新 / 删除 / 取消。
+ * 书架长按一本书弹出的操作菜单：在线更新 / 搜同名书 / 删除 / 取消。
  *
  * 圆屏能放的高度很有限：标题一行、一行书讯、一个主按钮、下面「删除」与「取消」并排，
  * 整块还能上下滚动兜底。不用 Material 的 DropdownMenu —— 它会贴边被圆形表盘裁掉。
+ *
+ * 本地导入的书没有番茄下载记录，不能直接在线更新 —— 主按钮就变成「搜同名书」：
+ * 一键带书名去在线搜书并立刻搜索，选中对应版本下载后走 UpdateOffer（更新保留进度 / 两本都留）。
  */
 @Composable
 fun BookActionMenu(
@@ -38,6 +41,7 @@ fun BookActionMenu(
     /** 是否有在线来源（之前在线搜/下过，或书名能对上一本）—— 没有就说明清楚 */
     canUpdateOnline: Boolean,
     onUpdateOnline: () -> Unit,
+    onSearchSameName: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -68,17 +72,24 @@ fun BookActionMenu(
                     maxLines = 1
                 )
 
-                Button(
-                    onClick = onUpdateOnline,
-                    enabled = canUpdateOnline,
-                    modifier = Modifier.fillMaxWidth().height(34.dp),
-                    contentPadding = PaddingValues(horizontal = 8.dp)
-                ) {
-                    Text("在线更新", style = MaterialTheme.typography.labelMedium)
-                }
-                if (!canUpdateOnline) {
+                if (canUpdateOnline) {
+                    Button(
+                        onClick = onUpdateOnline,
+                        modifier = Modifier.fillMaxWidth().height(34.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp)
+                    ) {
+                        Text("在线更新（只补新章）", style = MaterialTheme.typography.labelMedium)
+                    }
+                } else {
+                    Button(
+                        onClick = onSearchSameName,
+                        modifier = Modifier.fillMaxWidth().height(34.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp)
+                    ) {
+                        Text("搜同名书", style = MaterialTheme.typography.labelMedium)
+                    }
                     Text(
-                        "不是在腕上书的在线搜书里下的，没法在线更新；先从搜书里下同名书。",
+                        "本地导入的书没有在线来源，不能直接更新。点上面一键搜同名书，选中下载可覆盖更新并保留进度。",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 3,

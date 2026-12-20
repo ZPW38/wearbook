@@ -117,6 +117,13 @@ class FanqieWorkStore(
         writeGroup(bookId, start, entries)
     }
 
+    /** 读某一章落盘的内容；还没有或没有正文时返回 null。 */
+    fun chapter(bookId: String, index: Int): Part? {
+        require(index >= 0) { "章号不能为负：$index" }
+        val p = loadGroup(bookId, groupStartFor(index))[index] ?: return null
+        return if (p.paragraphs.isEmpty()) null else p
+    }
+
     /**
      * 返回 [from]..[to]（含）里还没下好的绝对章号，升序。
      * 只有「有内容」的章才算已下好。

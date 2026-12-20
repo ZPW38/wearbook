@@ -42,6 +42,22 @@ object BookMerge {
     }
 
     /**
+     * 把书架上的书名变成「在线搜同名书」的搜索词。
+     *
+     * 只去掉下载时自己加的区间后缀 `（第12-50章）` —— 其余书名保持原样（标点、大小写都保留），
+     * 因为番茄的搜索对原样的书名最友好。去掉区间后缀后搜「一剑一酒一乾坤」才能搜到原书；
+     * 带着 `（第1-50章）` 搜会搜不到。
+     */
+    fun searchTitle(raw: String): String {
+        val s = raw.trim().substringBeforeLast('.', raw.trim())
+        val stripped = s.replace(
+            Regex("[（(]\\s*第\\s*\\d+\\s*[-~～—–至到]\\s*\\d+\\s*章\\s*[）)]\\s*$"),
+            ""
+        ).trim()
+        return stripped.trim('《', '》').trim().ifBlank { raw.trim() }
+    }
+
+    /**
      * 章节标题归一化：去掉「第 12 章」「Chapter 12」「12.」这类序号前缀与所有空白。
      *
      * 为什么必须去掉序号：不同版本的同一本书，章号可能重排（旧版把序章算第 1 章，
