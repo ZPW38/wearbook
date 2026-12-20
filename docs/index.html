@@ -627,7 +627,7 @@ body{margin:0}
         <a class="btn btn-ghost" href="https://github.com/ZPW38/wearbook">查看源码</a>
       </div>
       <p class="meta">
-        最新 <code>v2.0.2_fix</code> · 约 4 MB（含朗读引擎）· Android 7.0+ · GPL-3.0 · 离线运行，不收集任何数据
+        最新 <code>v2.0.2</code> · 约 4 MB（含朗读引擎）· Android 7.0+ · GPL-3.0 · 离线运行，不收集任何数据
        </p>
         <div class="dl-card ripple">
           <div class="dl-row">
@@ -741,7 +741,7 @@ body{margin:0}
       <div class="step">
         <div>
           <b>选哪个包</b>
-          <p><code>wearbook-2.0.2_fix-tts.apk</code>（约 4 MB）内置朗读，推荐；<code>wearbook-2.0.2_fix-lite.apk</code>（约 1.25 MB）不带引擎。两个包签名相同，可直接互相覆盖。</p>
+          <p><code>wearbook-2.0.2-tts.apk</code>（约 4 MB）内置朗读，推荐；<code>wearbook-2.0.2-lite.apk</code>（约 1.25 MB）不带引擎。两个包签名相同，可直接互相覆盖。</p>
         </div>
       </div>
       <div class="step">
@@ -753,7 +753,7 @@ body{margin:0}
       <div class="step">
         <div>
           <b>其他安卓手表 / 手机</b>
-          <p><code>adb install -r wearbook-2.0.2_fix-tts.apk</code></p>
+          <p><code>adb install -r wearbook-2.0.2-tts.apk</code></p>
         </div>
       </div>
       <div class="step">
@@ -843,7 +843,7 @@ body{margin:0}
     <div class="log-list">
 
       <div class="log-item">
-        <div class="log-ver">v2.0.2_fix <span>增量更新 / 2.5 秒组间隔</span></div>
+        <div class="log-ver">v2.0.2 <span>增量更新 / 2.5 秒组间隔</span></div>
         <div class="log-body">
           <p><b>组间隔 2.5 秒、重试间隔 15 秒</b>：上一版把「15 秒」错用到组间隔上（650 章要 8 分钟）。用户的意思其实是限流后的<strong>重试间隔 15 秒</strong>；<strong>组间隔 2.5 秒</strong>就够。现在两次请求之间等 2.5 秒（+0~300ms 抖动），某组拿不满才结束本轮、等 15 秒再补，最多补 3 轮。</p>
           <p><b>在线更新只补新章</b>：不再重新下载整本！先把最新目录和书架里的旧章逐章比对标题——旧章是新目录前缀时<strong>只下载新增的章</strong>（第 N+1 章到最新），旧章不动、不重打包整本 EPUB；下载完直接并入原书（保留原 id、阅读进度迁移、书签不变）。已是最新则直接提示、零下载；标题对不上或目录变短才退回整本更新流程。</p>
