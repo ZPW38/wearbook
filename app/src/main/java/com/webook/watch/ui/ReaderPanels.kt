@@ -2,6 +2,8 @@ package com.webook.watch.ui
 
 import com.webook.watch.R
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -46,8 +48,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,15 +60,21 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.webook.watch.data.Bookmark
 import com.webook.watch.data.Chapter
+import com.webook.watch.data.ReaderExtraPrefs
 import com.webook.watch.data.SearchHit
 import com.webook.watch.ui.components.M3Card
 import com.webook.watch.data.Settings
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /* ============================================================
  * 阅读背景：日间 4 套 + 夜间 4 套，各自记住选择
@@ -451,6 +461,32 @@ fun TypoPanel(
     onClose: () -> Unit
 ) {
     settings.rev    // 订阅设置变化，改完立刻刷新
+
+    /* ---------- 2.0.4 阅读细节设置（独立 ReaderExtraPrefs：自己的 SP + rev） ---------- */
+    val ctx = LocalContext.current
+    val prefs = remember { ReaderExtraPrefs.get(ctx) }
+    prefs.rev      // 订阅扩展设置变化：改完立刻刷新
+    val scope = rememberCoroutineScope()
+    var fontMsg by remember { mutableStateOf<String?>(null) }
+    var fontScan by remember { mutableIntStateOf(0) }
+    // 应用字体目录（内部导入目录 + 外置 fonts 目录）里的候选字体；点了「刷新」或设置变化时重扫
+    val fontFiles = remember(prefs.rev, fontScan) { ReaderExtraPrefs.listAppFonts(ctx) }
+    val currentFont = prefs.fontPath
+    val currentFontOk = remember(currentFont, prefs.fontEpoch) {
+        currentFont.isBlank() || ReaderExtraPrefs.loadTypeface(currentFont) != null
+    }
+    // 系统文件选择器选 .ttf / .otf：读到的 Uri 立刻复制进应用内部字体目录并校验，失败回退默认字体
+    val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                fontMsg = "正在导入字体…"
+                val r = withContext(Dispatchers.IO) { ReaderExtraPrefs.importFontFromUri(ctx, uri) }
+                fontMsg = r.message
+                fontScan++
+            }
+        }
+    }
+
     val bgs = if (dark) ReaderBackgrounds.dark else ReaderBackgrounds.light
     val bgIdx = if (dark) settings.bgDark else settings.bgLight
     Column(Modifier.fillMaxSize()) {
@@ -529,6 +565,185 @@ fun TypoPanel(
                 }
             }
         }
+        /* ---------- 翻页方向（左手 / 右手） ---------- */
+        Text(
+            "翻页方向", style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+            listOf("ltr" to "左手 LTR", "rtl" to "右手 RTL").forEach { (v, label) ->
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (prefs.turnDirection == v) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainer,
+                    onClick = { prefs.turnDirection = v },
+                    modifier = Modifier.weight(1f).padding(horizontal = 3.dp)
+                ) {
+                    Box(Modifier.padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+                        Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    }
+                }
+            }
+        }
+        Text(
+            if (prefs.turnDirection == "rtl")
+                "右手：点左 / 向右拖 = 下一页；点右 / 向左拖 = 上一页；仿真折痕左右镜像"
+            else
+                "左手：点左 / 向右拖 = 上一页；点右 / 向左拖 = 下一页",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)
+        )
+
+        /* ---------- 点击区域（预设 / 自定义比例） ---------- */
+        Text(
+            "点击区域", style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+            listOf(0 to "经典", 1 to "宽翻页", 2 to "对半分", 3 to "自定义").forEach { (v, label) ->
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (prefs.tapPreset == v) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainer,
+                    onClick = { prefs.tapPreset = v },
+                    modifier = Modifier.weight(1f).padding(horizontal = 2.dp)
+                ) {
+                    Box(Modifier.padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+                        Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    }
+                }
+            }
+        }
+        val rtlTip = if (prefs.turnDirection == "rtl") "（左右动作已按右手模式对调）" else ""
+        Text(
+            when (prefs.tapPreset) {
+                1 -> "左 40% / 右 40% 翻页，中间 20% 开菜单$rtlTip"
+                2 -> "左半屏 / 右半屏翻页，没有中间菜单区；长按开菜单$rtlTip"
+                3 -> "左 ${prefs.tapLeftPct}% / 右 ${prefs.tapRightPct}% 翻页，其余开菜单$rtlTip"
+                else -> "左 32% 上一页，右 32% 下一页，中间 36% 开菜单$rtlTip"
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)
+        )
+        if (prefs.tapPreset == 3) {
+            SliderRow(
+                "左侧翻页区", prefs.tapLeftPct.toFloat(), 10f, 85f, steps = 14,
+                fmt = { "${Math.round(it)}%" },
+                onChange = { v -> prefs.tapLeftPct = Math.round(v).toInt().coerceIn(10, 85) }
+            )
+            SliderRow(
+                "右侧翻页区", prefs.tapRightPct.toFloat(), 10f, 85f, steps = 14,
+                fmt = { "${Math.round(it)}%" },
+                onChange = { v -> prefs.tapRightPct = Math.round(v).toInt().coerceIn(10, 85) }
+            )
+            Text(
+                "左右之和不超过 100%：拖大一边会自动收小另一边；中间剩下的就是菜单区。",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)
+            )
+        }
+
+        /* ---------- 护眼色温 ---------- */
+        Text(
+            "护眼 · 暖色温", style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+        SliderRow(
+            "色温强度", prefs.warmStrength.coerceIn(0f, 1f), 0f, 1f, steps = 9,
+            fmt = { if (it <= 0.005f) "关闭" else "${Math.round(it * 100)}%" },
+            onChange = { v -> prefs.warmStrength = v }
+        )
+        Text(
+            "整页盖一层暖琥珀：白底变暖米色、夜间微暖不刺眼；菜单与看图器不受影响。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)
+        )
+
+        /* ---------- 正文字体 ---------- */
+        Text(
+            "正文字体", style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+            FontChoiceRow(
+                label = "系统默认",
+                selected = currentFont.isBlank(),
+                onClick = { prefs.setFont(null); fontMsg = null }
+            )
+            fontFiles.forEach { f ->
+                FontChoiceRow(
+                    label = f.name + if (f.parentFile?.absolutePath == ReaderExtraPrefs.externalFontDir(ctx)?.absolutePath) "（外置目录）" else "",
+                    selected = currentFont == f.absolutePath,
+                    onClick = { prefs.setFont(f.absolutePath); fontMsg = null }
+                )
+            }
+        }
+        Text(
+            when {
+                currentFont.isBlank() -> "当前：系统默认字体"
+                currentFontOk -> "当前：${File(currentFont).name}（已用于正文排版与绘制）"
+                else -> "当前：${File(currentFont).name} 加载失败，已自动回退系统默认字体"
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = if (currentFontOk) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)
+        )
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                onClick = {
+                    fontMsg = null
+                    // 个别精简手表 ROM 没有系统文件选择器：不崩，提示改用下面的「fonts 目录 + 刷新」方式
+                    val err = runCatching { fontPicker.launch(arrayOf("*/*")) }.exceptionOrNull()
+                    if (err != null) fontMsg = "这台设备没有可用的文件选择器，请把字体放进 fonts 目录后点刷新"
+                },
+                modifier = Modifier.weight(1f).padding(end = 4.dp)
+            ) {
+                Box(Modifier.padding(horizontal = 8.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+                    Text("选择 .ttf / .otf", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                onClick = { fontScan++; fontMsg = null },
+                modifier = Modifier.weight(1f).padding(start = 4.dp)
+            ) {
+                Box(Modifier.padding(horizontal = 8.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+                    Text("刷新字体目录", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                }
+            }
+        }
+        fontMsg?.let { msg ->
+            Text(
+                msg,
+                style = MaterialTheme.typography.labelSmall,
+                color = when {
+                    msg.startsWith("已导入") -> MaterialTheme.colorScheme.primary
+                    msg.startsWith("正在") -> MaterialTheme.colorScheme.onSurfaceVariant
+                    else -> MaterialTheme.colorScheme.error
+                },
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)
+            )
+        }
+        Text(
+            "也可以把 .ttf / .otf 放进应用的 fonts 目录后点「刷新字体目录」：\n${ReaderExtraPrefs.fontDirHint(ctx)}",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)
+        )
+
+        /* ---------- 竖排（基础版） ---------- */
+        SwitchRow(
+            "竖排（基础版）", prefs.vertical,
+            "翻页 / 仿真模式：逐列自上而下、列从右向左，段首缩进两字；滚动模式与含插图章节自动按横排"
+        ) { prefs.vertical = it }
+
         SwitchRow("文字两端对齐", settings.justify, "中文章节更整齐") { onMutate { justify = it } }
         SwitchRow(
             "共用布局", settings.sharedLayout,
@@ -542,6 +757,41 @@ fun TypoPanel(
             ) {
                 Text("完成", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
             }
+        }
+    }
+}
+
+/**
+ * 字体候选行：整行可点，选中项用主色容器高亮。
+ * 不用横向 chips 是因为字体文件名可能很长，手表 213dp 宽一行放不下。
+ */
+@Composable
+private fun FontChoiceRow(label: String, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceContainer,
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+    ) {
+        Row(
+            Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier.size(8.dp).background(
+                    if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                    CircleShape
+                )
+            )
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 8.dp).weight(1f)
+            )
         }
     }
 }

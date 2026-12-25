@@ -86,8 +86,13 @@ import com.webook.watch.fanqie.FanqieClient
 import com.webook.watch.fanqie.FanqieWorkStore
 import com.webook.watch.fanqie.FanqieHistoryStore
 import com.webook.watch.fanqie.FanqieUpdatePlan
+import com.webook.watch.fanqie.FanqieBatchUpdater
+import com.webook.watch.fanqie.FanqieCache
+import com.webook.watch.fanqie.FanqieDownloadEstimate
+import com.webook.watch.fanqie.FanqieExtraPrefs
 import com.webook.watch.ui.BookActionMenu
 import com.webook.watch.ui.FanqieSearchScreen
+import com.webook.watch.ui.FanqieLibraryUpdateBanner
 import com.webook.watch.ui.FmEntry
 import com.webook.watch.ui.ImportScreen
 import com.webook.watch.ui.ImportMethodsScreen
@@ -106,7 +111,10 @@ import com.webook.watch.ui.UpdateDialog
 import com.webook.watch.ui.SettingsScreen
 import com.webook.watch.ui.theme.WearBookTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -191,6 +199,23 @@ class MainActivity : ComponentActivity() {
      * 非空时：只补新章（增量）、返回/重试走在线更新专用分支，不跑「下载并导入」的整本流程。
      */
     private var fqUpdateMeta by mutableStateOf<BookMeta?>(null)
+
+    /**
+     * true = 当前 `fqUpdateMeta` 这次是「重新下载整本（覆盖更新）」的强制流程。
+     * 返回/出错后的重试走整本重下，而不是普通增量更新。
+     */
+    private var fqForceMode by mutableStateOf(false)
+
+    /** 批量在线更新（书架全部番茄来源的书，只补新章）的任务与进度；null = 没在批量更新。 */
+    private var batchJob by mutableStateOf<kotlinx.coroutines.Job?>(null)
+    private var batchProgress by mutableStateOf<FanqieBatchUpdater.Progress?>(null)
+    /** 自动检查发现「有 N 本书可更新」；0 = 没有提示 */
+    private var pendingUpdateCount by mutableStateOf(0)
+    private var autoCheckJob by mutableStateOf<kotlinx.coroutines.Job?>(null)
+    @Volatile
+    private var autoCheckRunning = false
+    /** 最近一次自动检查开始的时间（内存节流；持久化节流在 FanqieExtraPrefs.lastUpdateCheckAt） */
+    private var lastAutoCheckAt = 0L
 
     /** 正在扫描目录收书 */
     private var scanning by mutableStateOf(false)
@@ -422,6 +447,8 @@ class MainActivity : ComponentActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         applySystemSettings()        // 常亮 / 状态栏 / 屏幕方向 / 亮度
                                      // 边缘侧滑返回由 applySystemSettings → applyEdgeGestureExclusion 处理
+        // 书源设置面板的「清理下载缓存」靠它判断当前是否正在下载 / 批量更新（避免删掉正在写的章组）
+        FanqieCache.busyProbe = { fqJob?.isActive == true || batchJob?.isActive == true }
         refresh()
         refreshFanqieHistory()
         purgeDemoBooks()             // 老版本用户书架里的示例书一次性清掉
@@ -520,6 +547,10 @@ class MainActivity : ComponentActivity() {
                         // 刘海 / 状态栏安全区：手表上这几个值都是 0，手机上才起作用
                         .padding(safeInsets)
                 ) {
+                    // 回到书架 / 首次进书架：后台轻量检查有番茄历史的书有没有新章（带时间与数量节流）
+                    LaunchedEffect(screen) {
+                        if (screen == "library") maybeAutoCheckFanqieUpdates()
+                    }
                     AnimatedContent(
                         targetState = screen,
                         // 页面切换用 Material 3 的 **shared axis (X)** 模式：新页面横向进入、
@@ -550,22 +581,39 @@ class MainActivity : ComponentActivity() {
                                 onDone = { screen = "library"; refresh() }
                             )
 
-                            "library" -> LibraryScreen(
-                                books = books,
-                                covers = covers.toMap(),
-                                progress = progress,
-                                onOpen = { openBook(it) },
-                                onLongPress = { meta -> bookMenu = meta },
-                                onSearchOnline = { openFanqieSearch(fromLibrary = true) },
-                                // 加号 → 先选导入方式（手机传书 / 从设备导入 / 链接导入），
-                                // 再由各自入口进文件选择器。不再是直接甩一个根目录文件列表 ——
-                                // 那样用户看到一堆系统目录，根本不知道该点哪儿。
-                                onImport = { screen = "importmethods" },
-                                onScan = { scanAndCollect() },
-                                scanning = scanning,
-                                onSettings = { screen = "settings" },
-                                round = settings.roundScreen
-                            )
+                            "library" -> Box(Modifier.fillMaxSize()) {
+                                LibraryScreen(
+                                    books = books,
+                                    covers = covers.toMap(),
+                                    progress = progress,
+                                    onOpen = { openBook(it) },
+                                    onLongPress = { meta -> bookMenu = meta },
+                                    onSearchOnline = { openFanqieSearch(fromLibrary = true) },
+                                    // 加号 → 先选导入方式（手机传书 / 从设备导入 / 链接导入），
+                                    // 再由各自入口进文件选择器。不再是直接甩一个根目录文件列表 ——
+                                    // 那样用户看到一堆系统目录，根本不知道该点哪儿。
+                                    onImport = { screen = "importmethods" },
+                                    onScan = { scanAndCollect() },
+                                    scanning = scanning,
+                                    onSettings = { screen = "settings" },
+                                    round = settings.roundScreen
+                                )
+                                // 书架底部浮条：批量更新进度 / 「有 N 本书可更新 · 点此全部更新」。
+                                // 不改 LibraryScreen（别的队友在改），叠在它上面；不显示时不占位、不拦截触摸。
+                                FanqieLibraryUpdateBanner(
+                                    progress = batchProgress,
+                                    pendingUpdates = pendingUpdateCount,
+                                    onStartAll = { startBatchUpdate() },
+                                    onCancelBatch = {
+                                        if (batchJob?.isActive == true) {
+                                            confirm = Confirm(
+                                                "停止批量更新？",
+                                                "已下好的新章会保留，下次更新只补缺章；当前这本书可能还没并入书架。"
+                                            ) { batchJob?.cancel() }
+                                        }
+                                    }
+                                )
+                            }
 
                             "comic" -> current?.let { (meta, chapters) ->
                                 /*
@@ -845,11 +893,18 @@ class MainActivity : ComponentActivity() {
                     // 长按书架书：在线更新 / 删除 / 取消
                     bookMenu?.let { meta ->
                         val canOnline = fqHistory.any { BookMerge.normTitle(it.title) == BookMerge.normTitle(meta.title) }
+                        val batchable = FanqieBatchUpdater.findTargets(books, fqHistory)
                         BookActionMenu(
                             book = meta,
                             canUpdateOnline = canOnline,
                             onUpdateOnline = { startOnlineUpdate(meta) },
                             onSearchSameName = { searchFanqieSameName(meta) },
+                            onForceRedownload = { requestForceRedownload(meta) },
+                            onUpdateAll = if (batchable.isNotEmpty() && batchJob?.isActive != true) {
+                                { startBatchUpdate() }
+                            } else null,
+                            updateAllCount = batchable.size,
+                            batchBusy = batchJob?.isActive == true,
                             onDelete = {
                                 bookMenu = null
                                 confirm = Confirm("删除《${meta.title}》？",
@@ -1146,7 +1201,9 @@ class MainActivity : ComponentActivity() {
 
     private suspend fun parseAndStore(
         name: String, bytes: ByteArray?, epubSrc: File?,
-        allowUpdate: Boolean = true
+        allowUpdate: Boolean = true,
+        /** true = 强制覆盖重下：即使书名/格式/章数完全一样也给出 UpdateOffer（而不是当重复忽略） */
+        forceUpdate: Boolean = false
     ): ImportOutcome {
         val sizeBytes = epubSrc?.length() ?: bytes?.size?.toLong() ?: 0L
         val parsed =
@@ -1161,7 +1218,7 @@ class MainActivity : ComponentActivity() {
         val exactDup = existing.any {
             it.title == parsed.title && it.fmt == parsed.fmt && it.chapterCount == parsed.chapters.size
         }
-        if (exactDup) return ImportOutcome.Duplicate(parsed)
+        if (exactDup && !forceUpdate) return ImportOutcome.Duplicate(parsed)
 
         // 第二层：书名归一化后相同 → 可能是同一本的新版本，深入比一章列表
         if (allowUpdate) {
@@ -1731,6 +1788,7 @@ class MainActivity : ComponentActivity() {
     private fun openFanqieSearch(fromLibrary: Boolean) {
         fqFromLibrary = fromLibrary
         fqUpdateMeta = null
+        fqForceMode = false
         fqPhase = "search"; fqError = null; fqResults = emptyList(); fqChapters = emptyList()
         fqCached = 0
         refreshFanqieHistory()
@@ -1750,6 +1808,7 @@ class MainActivity : ComponentActivity() {
                 if (fqUpdateMeta != null) {
                     // 在线更新中途返回：直接回书架（已下好的新章留在工作区，再长按「在线更新」只补缺的）
                     fqUpdateMeta = null
+                    fqForceMode = false
                     fqPhase = "search"
                     fqChapters = emptyList(); fqCached = 0
                     screen = "library"
@@ -1770,6 +1829,7 @@ class MainActivity : ComponentActivity() {
                 // 已经导入完成：回书架（若还在等「更新/两本都留」的选择，则先回书架让对话框接着显示）
                 fqJob?.cancel(); fqJob = null
                 fqUpdateMeta = null
+                fqForceMode = false
                 screen = "library"; refresh()
             }
             "error" -> fanqieDismissError()
@@ -1786,7 +1846,11 @@ class MainActivity : ComponentActivity() {
     private fun fanqieRetry() {
         fqError = null
         val upd = fqUpdateMeta
-        if (upd != null) { startOnlineUpdate(upd); return }
+        if (upd != null) {
+            // 强制整本重下失败后重试仍走整本重下；普通在线更新仍走增量更新
+            if (fqForceMode) startForceRedownload(upd) else startOnlineUpdate(upd)
+            return
+        }
         val sel = fqSelected
         when {
             sel != null && fqChapters.isNotEmpty() -> startFanqieDownload()
@@ -1800,6 +1864,7 @@ class MainActivity : ComponentActivity() {
         fqError = null
         if (fqUpdateMeta != null) {
             fqUpdateMeta = null
+            fqForceMode = false
             fqPhase = "search"
             fqChapters = emptyList(); fqCached = 0
             screen = "library"
@@ -1822,6 +1887,7 @@ class MainActivity : ComponentActivity() {
      */
     private fun searchFanqieSameName(meta: BookMeta) {
         if (fqJob?.isActive == true) { toast("正在忙，稍候"); return }
+        if (batchJob?.isActive == true) { toast("正在批量更新，稍候再搜"); return }
         bookMenu = null
         val q = BookMerge.searchTitle(meta.title)
         if (q.isBlank()) { toast("书名是空的，没法搜"); return }
@@ -1833,8 +1899,11 @@ class MainActivity : ComponentActivity() {
     private fun startFanqieSearch() {
         val q = fqQuery.trim()
         if (q.isEmpty() || fqJob?.isActive == true) return
+        if (batchJob?.isActive == true) { toast("正在批量更新书籍，稍候再搜"); return }
+        cancelAutoCheck()
         // 新搜一次就把上一次选的书和目录清掉，免得搜索失败时「重试」误去下载旧书
         fqUpdateMeta = null
+        fqForceMode = false
         fqSelected = null; fqChapters = emptyList(); fqCached = 0; fqAudioConfirm = false
         fqPhase = "list"; fqResults = emptyList(); fqError = null; fqStatus = "正在搜索…"
         fqJob = lifecycleScope.launch(Dispatchers.IO) {
@@ -1870,7 +1939,10 @@ class MainActivity : ComponentActivity() {
 
     private fun pickFanqieBook(b: FanqieClient.SearchBook) {
         if (fqJob?.isActive == true) return
+        if (batchJob?.isActive == true) { toast("正在批量更新书籍，稍候再选"); return }
+        cancelAutoCheck()
         fqUpdateMeta = null
+        fqForceMode = false
         fqSelected = b; fqChapters = emptyList(); fqCached = 0; fqError = null; fqPhase = "detail"; fqStatus = "正在拉取目录…"
         fqJob = lifecycleScope.launch(Dispatchers.IO) {
             try {
@@ -1889,6 +1961,11 @@ class MainActivity : ComponentActivity() {
                     fqTo = if (chs.size > 1) chs.size - 1 else 0
                     fqCached = cached
                     if (chs.isEmpty()) { fqPhase = "error"; fqError = "没拿到目录，这本书可能已下架" }
+                    else {
+                        // 详情页（FanqieSearchScreen）不能改：目录一拉回来就用 toast 报整本预计章数/组数/耗时
+                        val est = FanqieDownloadEstimate.estimate(chs.size, settings.fanqieBatchSize)
+                        toastLong("整本 ${est.detail}")
+                    }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Throwable) {
@@ -1903,7 +1980,10 @@ class MainActivity : ComponentActivity() {
     /** 从下载历史点进来：用记录里的 bookId/范围恢复选择，目录拉回来后可直接继续补缺。 */
     private fun pickFanqieHistory(r: FanqieHistoryStore.Record) {
         if (fqJob?.isActive == true) return
+        if (batchJob?.isActive == true) { toast("正在批量更新书籍，稍候再选"); return }
+        cancelAutoCheck()
         fqUpdateMeta = null
+        fqForceMode = false
         val b = FanqieClient.SearchBook(r.bookId, r.title, r.author, "", 0, "", r.totalChapters, r.isAudio)
         fqSelected = b; fqChapters = emptyList(); fqCached = 0; fqError = null; fqPhase = "detail"; fqStatus = "正在拉取目录…"
         fqJob = lifecycleScope.launch(Dispatchers.IO) {
@@ -1967,6 +2047,9 @@ class MainActivity : ComponentActivity() {
         // registerkey 换一把 key 就能恢复（实测），所以每次下载最多自动刷新 1 次。
         var keyRefreshed = false
         val rnd = java.util.concurrent.ThreadLocalRandom.current()
+        // 可选备用正文源：只在主源「刷新密钥后仍 Invalid（或刷新本身失败）」时兜底；留空 = 完全沿用官方链路
+        val backupBase = runCatching { FanqieExtraPrefs(this@MainActivity).backupBaseUrl }.getOrDefault("")
+        val backupReady = runCatching { com.webook.watch.fanqie.FanqieBackupSource.batchUrl(backupBase) != null }.getOrDefault(false)
 
         for ((roundIdx, waitMs) in retryWaits.withIndex()) {
             if (roundIdx > 0) {
@@ -2008,15 +2091,42 @@ class MainActivity : ComponentActivity() {
                             got.putAll(FanqieClient.fetchChaptersBatch(dev, bookId, ids))
                             break
                         } catch (e: FanqieClient.SecretKeyExpiredException) {
-                            if (keyRefreshed || attempt >= 1) throw e
-                            attempt++
-                            keyRefreshed = true
-                            android.util.Log.w("WearBookFanqie", "secret_key expired, refreshing key and retrying group")
-                            onStatus(completed, total, "密钥过期，正在重新获取…")
-                            dev = FanqieClient.refreshSecretKey(fanqieDir(), dev)
-                            // registerkey 本身也算一次请求，紧接着发批量会被当成过快 →
-                            // 只回 1 章。这里等 1.5 秒，让刷新后的第一组也能满员。
-                            delay(1_500L)
+                            if (!keyRefreshed && attempt < 1) {
+                                attempt++
+                                keyRefreshed = true
+                                android.util.Log.w("WearBookFanqie", "secret_key expired, refreshing key and retrying group")
+                                onStatus(completed, total, "密钥过期，正在重新获取…")
+                                var refreshed = false
+                                try {
+                                    dev = FanqieClient.refreshSecretKey(fanqieDir(), dev)
+                                    refreshed = true
+                                } catch (re: CancellationException) {
+                                    throw re
+                                } catch (re: Throwable) {
+                                    android.util.Log.w("WearBookFanqie", "refreshSecretKey failed: ${re.message}")
+                                }
+                                if (refreshed) {
+                                    // registerkey 本身也算一次请求，紧接着发批量会被当成过快 →
+                                    // 只回 1 章。这里等 1.5 秒，让刷新后的第一组也能满员。
+                                    delay(1_500L)
+                                    continue
+                                }
+                                // 刷新失败 → 落到下面尝试备用正文源（如果配了）
+                            }
+                            // 主源 refresh 后仍 Invalid（或已刷新过 / 刷新失败）：有备用正文接口就试一次
+                            if (!backupReady) throw e
+                            onStatus(completed, total, "主源正文仍无效，正在尝试备用正文源…")
+                            try {
+                                got.clear()
+                                got.putAll(FanqieClient.fetchChaptersBatchFromBackup(dev, backupBase, bookId, ids))
+                                android.util.Log.i("WearBookFanqie", "batch group ${gs / groupSize + 1} served by backup content source")
+                                break
+                            } catch (be: CancellationException) {
+                                throw be
+                            } catch (be: Throwable) {
+                                android.util.Log.w("WearBookFanqie", "backup content source failed: ${be.message}")
+                                throw e
+                            }
                         }
                     }
                 } catch (e: Throwable) {
@@ -2059,12 +2169,16 @@ class MainActivity : ComponentActivity() {
      * 现有 parseAndStore / 导出更新流程。
      *
      * @param isAudio 听书（转写）版标记 —— 只写进历史记录，供之后继续提示
+     * @param autoApplyUpdate true = 调用方已拿到用户确认（强制整本重下）：
+     *        parseAndStore 即使遇到「书名/格式/章数完全一样」也给出 UpdateOffer，并直接 applyUpdate 覆盖（保留 id 与进度），
+     *        不再弹 UpdateDialog 让用户二次确认。false = 原来的行为（finishImport → UpdateDialog）。
      * @param report 进度回调，在调用方指定的调度器上执行
      */
     private suspend fun downloadFanqieBook(
         bookId: String, name: String, author: String,
         chs: List<FanqieClient.ChapterRef>, from: Int, to: Int,
         isAudio: Boolean = false,
+        autoApplyUpdate: Boolean = false,
         report: suspend (done: Int, total: Int, status: String) -> Unit
     ) {
         val work = fanqieWork()
@@ -2125,8 +2239,13 @@ class MainActivity : ComponentActivity() {
             }.onFailure { android.util.Log.w("WearBookFanqie", "copy to keepDir failed: ${it.message}") }
             val useFile = if (epub.exists() && epub.length() > 0) epub else tmpEpub
             report(completed, total, "正在导入书架…")
-            val outcome = parseAndStore(useFile.name, null, useFile)
-            finishImport(outcome)
+            val outcome = parseAndStore(useFile.name, null, useFile, forceUpdate = autoApplyUpdate)
+            if (autoApplyUpdate && outcome is ImportOutcome.UpdateOffer) {
+                // 用户已经确认过「整本重下并覆盖」：直接走原有的 applyUpdate（保留 id、迁移进度），不再弹二次确认
+                withContext(Dispatchers.Main) { applyUpdate(outcome) }
+            } else {
+                finishImport(outcome)
+            }
             // 书已进书架（Added/Duplicate/UpdateOffer 都由原流程接管），清掉下载工作区
             runCatching { work.clear(bookId) }
             saveRecord("done", total)
@@ -2156,12 +2275,18 @@ class MainActivity : ComponentActivity() {
         val b = fqSelected ?: return
         val chs = fqChapters
         if (chs.isEmpty() || fqJob?.isActive == true) return
+        if (batchJob?.isActive == true) { toast("正在批量更新书籍，稍候再下载"); return }
+        cancelAutoCheck()
         fqUpdateMeta = null
+        fqForceMode = false
         val from = fqFrom.coerceIn(0, chs.size - 1)
         val to = fqTo.coerceIn(from, chs.size - 1)
         val total = to - from + 1
         fqPhase = "downloading"; fqDone = 0; fqTotal = total; fqError = null
-        fqStatus = "准备中…"
+        // 下载开始的状态提示 + toast：章数 / 组数 / 预计耗时（按实际每组章数、2.5s 组间隔+抖动、预留重试）
+        val est = FanqieDownloadEstimate.estimateRange(from, to, settings.fanqieBatchSize)
+        fqStatus = "准备下载：${est.detail}"
+        toastLong("准备下载：${est.detail}")
         fqJob = lifecycleScope.launch(Dispatchers.IO) {
             try {
                 downloadFanqieBook(b.bookId, b.name, b.author, chs, from, to, isAudio = b.isAudio) { done, tot, status ->
@@ -2203,9 +2328,13 @@ class MainActivity : ComponentActivity() {
      */
     private fun startOnlineUpdate(meta: BookMeta) {
         if (importing != null || fqJob?.isActive == true) { toast("正在忙，稍候"); return }
+        if (batchJob?.isActive == true) { toast("正在批量更新书籍，稍候再试"); return }
         val rec = runCatching { fanqieHistoryStore().findForLibraryTitle(meta.title) }.getOrNull()
         if (rec == null) { bookMenu = null; toast("这本书没有在线来源，没法在线更新"); return }
         bookMenu = null
+        cancelAutoCheck()
+        pendingUpdateCount = 0
+        fqForceMode = false
 
         fqFromLibrary = true
         fqUpdateMeta = meta
@@ -2252,11 +2381,13 @@ class MainActivity : ComponentActivity() {
 
                 if (plan.kind == FanqieUpdatePlan.Kind.INCREMENTAL) {
                     val added = plan.toDownload
+                    val est = FanqieDownloadEstimate.estimateRange(plan.from, chs.size - 1, settings.fanqieBatchSize)
                     withContext(Dispatchers.Main) {
                         fqChapters = chs
                         fqFrom = plan.from; fqTo = chs.size - 1
                         fqDone = 0; fqTotal = added
-                        fqStatus = "已有 ${plan.oldCount} 章；正在补下新增的 $added 章（第 ${plan.from + 1}-${chs.size} 章）…"
+                        fqStatus = "已有 ${plan.oldCount} 章；正在补下新增的 $added 章（预计${FanqieDownloadEstimate.humanDuration(est.expectedMs)}）…"
+                        toastLong("《${meta.title}》新增 $added 章：${est.summary}")
                     }
                     updateFanqieIncremental(meta, rec, chs, plan, oldChapters, audioFlag) { done, tot, status ->
                         withContext(Dispatchers.Main) {
@@ -2275,11 +2406,13 @@ class MainActivity : ComponentActivity() {
                 }
 
                 // 目录和书架里对不上（换版/改名/目录变短）：退回整本下载 + UpdateOffer 流程
+                val fullEst = FanqieDownloadEstimate.estimate(chs.size, settings.fanqieBatchSize)
                 withContext(Dispatchers.Main) {
                     fqChapters = chs
                     fqFrom = 0; fqTo = chs.size - 1
                     fqTotal = chs.size
-                    fqStatus = "共 ${chs.size} 章，准备补下…"
+                    fqStatus = "目录和书架不一致，需整本补下：${fullEst.detail}"
+                    toastLong("目录有变动，整本补下：${fullEst.detail}")
                 }
                 downloadFanqieBook(rec.bookId, rec.title, rec.author.ifBlank { meta.author }, chs, 0, chs.size - 1, isAudio = audioFlag) { done, tot, status ->
                     withContext(Dispatchers.Main) {
@@ -2391,6 +2524,313 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /* ======================= 书架批量在线更新 / 新章提醒 / 强制整本重下 ======================= */
+
+    /** 长按菜单「重新下载整本（覆盖更新）」：先确认（说明会清本书缓存、覆盖书架版本、尽量保留进度）。 */
+    private fun requestForceRedownload(meta: BookMeta) {
+        bookMenu = null
+        if (importing != null || fqJob?.isActive == true || batchJob?.isActive == true) { toast("正在忙，稍候"); return }
+        val rec = runCatching { fanqieHistoryStore().findForLibraryTitle(meta.title) }.getOrNull()
+        if (rec == null) { toast("这本书没有在线来源，没法重新下载"); return }
+        val estText = if (rec.totalChapters > 0) {
+            FanqieDownloadEstimate.estimate(rec.totalChapters, settings.fanqieBatchSize).summary
+        } else ""
+        confirm = Confirm(
+            "重新下载整本《${meta.title}》？",
+            "会清掉本书未合并的下载缓存，按最新目录重下整本并覆盖原书，阅读进度尽量保留。" +
+                (if (estText.isNotBlank()) "约 ${rec.totalChapters} 章，$estText。" else "")
+        ) { startForceRedownload(meta) }
+    }
+
+    /**
+     * 强制整本重下（覆盖更新）：
+     *   清掉该书画缓存 → 重新拉完整目录 → fetchFanqieToWork 逐组下载全本（仍是 2.5s 组间隔 + 重试）
+     *   → 合并成 EPUB → parseAndStore(forceUpdate=true) 得到 UpdateOffer → 直接 applyUpdate
+     *   （保留书架原 id，BookMerge.migrate 迁移阅读进度；书签挂在原 id 上不动）。
+     *
+     * 与普通「在线更新（只补新章）」分开：普通增量更新不经过这里；失败后「重试」由 fqForceMode 回到本流程再次重下整本。
+     */
+    private fun startForceRedownload(meta: BookMeta) {
+        if (importing != null || fqJob?.isActive == true) { toast("正在忙，稍候"); return }
+        if (batchJob?.isActive == true) { toast("正在批量更新书籍，稍候再试"); return }
+        val rec = runCatching { fanqieHistoryStore().findForLibraryTitle(meta.title) }.getOrNull()
+        if (rec == null) { toast("这本书没有在线来源，没法重新下载"); return }
+        cancelAutoCheck()
+        pendingUpdateCount = 0
+
+        fqFromLibrary = true
+        fqUpdateMeta = meta
+        fqForceMode = true
+        fqSelected = FanqieClient.SearchBook(
+            rec.bookId, rec.title, meta.author.ifBlank { rec.author }, "", 0, "", rec.totalChapters,
+            isAudio = rec.isAudio
+        )
+        fqChapters = emptyList()
+        fqFrom = 0; fqTo = 0
+        fqDone = 0; fqTotal = 0; fqCached = 0
+        fqError = null
+        fqStatus = "正在清缓存并获取最新目录…"
+        fqPhase = "downloading"
+        screen = "fanqie"
+
+        fqJob = lifecycleScope.launch(Dispatchers.IO) {
+            var chs: List<FanqieClient.ChapterRef> = emptyList()
+            var audioFlag = rec.isAudio
+            try {
+                // 1) 只清这本书的下载工作区；device.json / history.json / 其它书 / 书架都不动
+                FanqieCache.clearBook(fanqieDir(), rec.bookId)
+
+                // 2) 最新完整目录
+                val dev = FanqieClient.getDevice(fanqieDir())
+                val (chs2, info) = FanqieClient.fetchDirectoryInfo(dev, rec.bookId)
+                chs = chs2
+                if (FanqieClient.isAudioBookInfo(info)) audioFlag = true
+                if (chs.isEmpty()) throw RuntimeException("没拿到目录（这本书可能已下架，或网络不通）")
+
+                val est = FanqieDownloadEstimate.estimate(chs.size, settings.fanqieBatchSize)
+                withContext(Dispatchers.Main) {
+                    if (audioFlag && !rec.isAudio) {
+                        fqSelected = fqSelected?.copy(isAudio = true, sourceName = info?.optString("source").orEmpty().ifEmpty { "听书" })
+                    }
+                    fqChapters = chs
+                    fqFrom = 0; fqTo = chs.size - 1
+                    fqDone = 0; fqTotal = chs.size; fqCached = 0
+                    fqStatus = "整本重下：${est.detail}"
+                    toastLong("开始整本重下：${est.detail}")
+                }
+
+                // 3) 全本重下（autoApplyUpdate=true：EPUB 合并后直接 applyUpdate，不再弹二次确认）
+                downloadFanqieBook(
+                    rec.bookId, meta.title, meta.author.ifBlank { rec.author },
+                    chs, 0, chs.size - 1,
+                    isAudio = audioFlag, autoApplyUpdate = true
+                ) { done, tot, status ->
+                    withContext(Dispatchers.Main) {
+                        fqDone = done; fqTotal = tot; fqStatus = status; fqCached = done
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    fqCached = 0
+                    fqPhase = "done"
+                    fqStatus = "整本已重新下载并覆盖：共 ${chs.size} 章（保留进度）"
+                    fqUpdateMeta = null
+                    fqForceMode = false
+                    refresh()
+                    refreshFanqieHistory()
+                }
+            } catch (e: CancellationException) {
+                // 用户返回/停止：已下好的章组保留、历史记为已暂停；书架旧版本不受影响
+                throw e
+            } catch (e: Throwable) {
+                withContext(Dispatchers.Main) {
+                    fqError = "重新下载失败：${e.message ?: "网络错误"}"
+                    fqPhase = "error"
+                    fqCached = if (chs.isEmpty()) 0 else runCatching { fanqieWork().cachedCount(rec.bookId, 0, chs.size - 1) }.getOrDefault(0)
+                    refreshFanqieHistory()
+                }
+            }
+        }
+    }
+
+    /**
+     * 批量更新书架上所有有番茄历史且能匹配到书架的书（只补新章）。
+     *
+     * 每本：拉最新目录 → FanqieUpdatePlan.plan(书架旧章, 新目录)：
+     *   INCREMENTAL → 复用 updateFanqieIncremental（内部 fetchFanqieToWork 仍是每组 2.5s + 0~300ms 抖动、限流等 15s 补漏）；
+     *   LATEST → 记「已是最新」；
+     *   FULL   → 目录与书架对不上，本次只补新章不整本重下 → 跳过并计「跳过」（长按单本选「重新下载整本」）；
+     * 任一本出错只记失败并继续下一本；书与书之间再额外冷却 2.5 秒。
+     *
+     * 进度写入 batchProgress（书架底部浮条）；结束/被停止后汇总用长 toast 报告，并刷新书架。
+     * 停止入口：批量进行中点书架底部浮条 → 确认 → batchJob.cancel()；
+     * 正在处理的那本会由 updateFanqieIncremental 记为已暂停（已下章组保留），下次只补缺。
+     */
+    private fun startBatchUpdate() {
+        if (importing != null || fqJob?.isActive == true || batchJob?.isActive == true) { toast("正在忙，稍候"); return }
+        val targets = runCatching {
+            FanqieBatchUpdater.findTargets(store.list(), fanqieHistoryStore().list())
+        }.getOrDefault(emptyList())
+        if (targets.isEmpty()) { toast("书架上没有可在线更新的番茄书籍"); return }
+        cancelAutoCheck()
+        bookMenu = null
+        pendingUpdateCount = 0
+        val total = targets.size
+        batchProgress = FanqieBatchUpdater.Progress(1, total, targets.first().meta.title, "准备更新…", 0f)
+
+        batchJob = lifecycleScope.launch(Dispatchers.IO) {
+            val outcomes = ArrayList<FanqieBatchUpdater.BookOutcome>()
+            var cancelled = false
+            try {
+                for ((idx, target) in targets.withIndex()) {
+                    if (!isActive) { cancelled = true; break }
+                    val meta = target.meta
+                    val rec = target.record
+                    val bookNo = idx + 1
+                    try {
+                        withContext(Dispatchers.Main) {
+                            batchProgress = FanqieBatchUpdater.Progress(bookNo, total, meta.title, "检查最新目录…", 0f)
+                        }
+                        val dev = FanqieClient.getDevice(fanqieDir())
+                        val (chs, info) = FanqieClient.fetchDirectoryInfo(dev, rec.bookId)
+                        if (chs.isEmpty()) throw RuntimeException("没拿到目录（可能已下架或网络不通）")
+                        val oldChapters = store.chapters(meta.id)
+                        if (oldChapters.isEmpty()) throw RuntimeException("书架里这本书没有可读内容")
+                        val plan = FanqieUpdatePlan.plan(oldChapters, chs.map { it.title })
+                        val audioFlag = rec.isAudio || FanqieClient.isAudioBookInfo(info)
+                        when (plan.kind) {
+                            FanqieUpdatePlan.Kind.LATEST -> {
+                                outcomes.add(FanqieBatchUpdater.BookOutcome(meta.title, FanqieBatchUpdater.Status.LATEST, 0, chs.size))
+                                withContext(Dispatchers.Main) {
+                                    batchProgress = FanqieBatchUpdater.Progress(bookNo, total, meta.title, "已是最新，共 ${chs.size} 章", 1f)
+                                }
+                            }
+                            FanqieUpdatePlan.Kind.INCREMENTAL -> {
+                                val added = plan.toDownload
+                                val est = FanqieDownloadEstimate.estimateRange(plan.from, chs.size - 1, settings.fanqieBatchSize)
+                                android.util.Log.i("WearBookFanqie", "batch $bookNo/$total '${meta.title}' +$added chapters (${est.summary})")
+                                withContext(Dispatchers.Main) {
+                                    batchProgress = FanqieBatchUpdater.Progress(
+                                        bookNo, total, meta.title,
+                                        "补下新增 $added 章（预计${FanqieDownloadEstimate.humanDuration(est.expectedMs)}）…", 0f
+                                    )
+                                }
+                                updateFanqieIncremental(meta, rec, chs, plan, oldChapters, audioFlag) { done, tot, status ->
+                                    val frac = if (tot > 0) done.toFloat() / tot else 0f
+                                    withContext(Dispatchers.Main) {
+                                        batchProgress = FanqieBatchUpdater.Progress(bookNo, total, meta.title, status, frac)
+                                    }
+                                }
+                                outcomes.add(FanqieBatchUpdater.BookOutcome(meta.title, FanqieBatchUpdater.Status.UPDATED, added, chs.size))
+                            }
+                            FanqieUpdatePlan.Kind.FULL -> {
+                                outcomes.add(
+                                    FanqieBatchUpdater.BookOutcome(
+                                        meta.title, FanqieBatchUpdater.Status.SKIPPED, 0, chs.size,
+                                        "目录与书架不一致，需重新下载整本"
+                                    )
+                                )
+                                withContext(Dispatchers.Main) {
+                                    batchProgress = FanqieBatchUpdater.Progress(bookNo, total, meta.title, "目录已变动，跳过（可长按整本重下）", 1f)
+                                }
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        // 当前这本被停止：记「已停止」，已落盘的章组保留（由 updateFanqieIncremental 记历史为已暂停）
+                        outcomes.add(FanqieBatchUpdater.BookOutcome(meta.title, FanqieBatchUpdater.Status.CANCELLED))
+                        throw e
+                    } catch (e: Throwable) {
+                        android.util.Log.w("WearBookFanqie", "batch book '${meta.title}' failed: ${e.message}")
+                        outcomes.add(
+                            FanqieBatchUpdater.BookOutcome(
+                                meta.title, FanqieBatchUpdater.Status.FAILED, 0, 0,
+                                (e.message ?: "网络错误").take(80)
+                            )
+                        )
+                        // 出错继续下一本
+                    }
+                    // 书与书之间的冷却（章组间隔已在 fetchFanqieToWork 里；这里让上一本最后一组请求与下一本目录请求也分开）
+                    if (idx < targets.lastIndex) delay(FanqieBatchUpdater.BOOK_GAP_MS)
+                }
+            } catch (e: CancellationException) {
+                cancelled = true
+                // 统一在 finally 汇总，不再往上抛
+            } catch (e: Throwable) {
+                android.util.Log.w("WearBookFanqie", "batch update aborted: ${e.message}")
+            } finally {
+                val summary = FanqieBatchUpdater.summarize(outcomes, cancelled)
+                android.util.Log.i("WearBookFanqie", summary.message())
+                withContext(NonCancellable + Dispatchers.Main) {
+                    refresh()
+                    refreshFanqieHistory()
+                    batchProgress = null
+                    batchJob = null
+                    toastLong(summary.message())
+                }
+            }
+        }
+    }
+
+    /** 用户要开始别的在线操作（搜索/选书/单本更新/整本重下/批量）时，先让后台自动检查让路。 */
+    private fun cancelAutoCheck() {
+        autoCheckJob?.cancel()
+        autoCheckJob = null
+        autoCheckRunning = false
+    }
+
+    /**
+     * 启动 / 回到书架时的轻量新章提醒（后台检查，不弹窗、不阻塞）。
+     *
+     * 节流：
+     *   - 全局：距上次自动检查不足 FanqieBatchUpdater.AUTO_CHECK_MIN_INTERVAL_MS（30 分钟）直接跳过
+     *     （内存 + FanqieExtraPrefs.lastUpdateCheckAt 持久化，重启 App 也不会反复扫）；
+     *   - 数量：每次最多检查 FanqieBatchUpdater.AUTO_CHECK_MAX_BOOKS 本；
+     *   - 请求节奏：相邻两本目录请求间隔 FanqieBatchUpdater.AUTO_CHECK_BOOK_GAP_MS，启动后先等 0.9 秒让首帧画完；
+     *   - 条件：只在书架页、没在导入/扫描/在线下载/批量更新时才会触发；一旦用户开始其它在线操作会 cancel 它；
+     *   - 只发目录请求（不请求正文），发现新章只置 pendingUpdateCount 并在书架 toast；
+     *     不自动下载，用户点底部浮条或长按菜单的「更新全部」才开始批量更新。
+     */
+    private fun maybeAutoCheckFanqieUpdates() {
+        if (screen != "library") return
+        if (!settings.firstRunDone) return
+        if (importing != null || scanning) return
+        if (fqJob?.isActive == true || batchJob?.isActive == true) return
+        if (autoCheckRunning) return
+        val now = System.currentTimeMillis()
+        if (now - lastAutoCheckAt < FanqieBatchUpdater.AUTO_CHECK_MIN_INTERVAL_MS) return
+        val prefs = runCatching { FanqieExtraPrefs(this) }.getOrNull() ?: return
+        if (now - prefs.lastUpdateCheckAt < FanqieBatchUpdater.AUTO_CHECK_MIN_INTERVAL_MS) return
+        val hasHistory = runCatching { fanqieHistoryStore().list().isNotEmpty() }.getOrDefault(false)
+        if (!hasHistory) return
+
+        autoCheckRunning = true
+        lastAutoCheckAt = now
+        prefs.lastUpdateCheckAt = now
+        pendingUpdateCount = 0 // 新的一轮检查出结果前不显示上一轮的旧数字
+        autoCheckJob = lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                delay(900L) // 让书架首帧先画完
+                val targets = FanqieBatchUpdater.findTargets(store.list(), fanqieHistoryStore().list())
+                    .take(FanqieBatchUpdater.AUTO_CHECK_MAX_BOOKS)
+                var found = 0
+                var checked = 0
+                val dev = FanqieClient.getDevice(fanqieDir())
+                for ((idx, t) in targets.withIndex()) {
+                    if (!isActive) break
+                    try {
+                        val old = store.chapters(t.meta.id)
+                        if (old.isEmpty()) continue
+                        val (chs, _) = FanqieClient.fetchDirectoryInfo(dev, t.record.bookId)
+                        if (chs.isNotEmpty()) {
+                            val plan = FanqieUpdatePlan.plan(old, chs.map { it.title })
+                            if (plan.kind == FanqieUpdatePlan.Kind.INCREMENTAL) found++
+                        }
+                        checked++
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        android.util.Log.w("WearBookFanqie", "auto check '${t.meta.title}' failed: ${e.message}")
+                    }
+                    if (idx < targets.lastIndex) delay(FanqieBatchUpdater.AUTO_CHECK_BOOK_GAP_MS)
+                }
+                android.util.Log.i("WearBookFanqie", "auto update check: checked=$checked found=$found")
+                if (found > 0) {
+                    withContext(Dispatchers.Main) {
+                        pendingUpdateCount = found
+                        if (screen == "library") {
+                            toastLong("书架有 $found 本书可更新，点底部「全部更新」只补新章")
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                android.util.Log.w("WearBookFanqie", "auto update check failed: ${e.message}")
+            } finally {
+                autoCheckRunning = false
+            }
+        }
+    }
+
     private fun keepDir(): File {
         val d = File(appBooksDir(), "books")
         if (!d.exists()) d.mkdirs()
@@ -2411,6 +2851,8 @@ class MainActivity : ComponentActivity() {
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
+    private fun toastLong(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+
     /**
      * 退到后台/被系统回收前，把阅读进度强制写盘。
      * ReaderScreen 里平时是防抖 500ms 落盘，万一这 500ms 内进程就没了，进度就白读了。
@@ -2426,6 +2868,8 @@ class MainActivity : ComponentActivity() {
         // 而且 wifiServer 引用随 Activity 实例丢失，用户再也关不掉（端口被占直到进程死）。
         wifiServer?.stop()
         wifiServer = null
+        // 不让单例继续持有 Activity（缓存清理面板的「是否在下载/更新」探针）
+        FanqieCache.busyProbe = null
         speaker.shutdown()
         super.onDestroy()
     }

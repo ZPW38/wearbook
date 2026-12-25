@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -153,41 +152,14 @@ fun FanqieSearchScreen(
                 }
             }
 
-            "discover" -> Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    "按分类随便逛逛，点一下直接搜",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                val cats = listOf(
-                    "都市" to "都市", "悬疑" to "悬疑", "科幻" to "科幻", "历史" to "历史",
-                    "言情" to "言情", "玄幻" to "玄幻", "修仙" to "修仙", "系统流" to "系统流",
-                    "无限流" to "无限流", "末世" to "末世", "克苏鲁" to "克苏鲁", "游戏" to "游戏"
-                )
-                cats.chunked(2).forEach { pair ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        pair.forEach { (label, kw) ->
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.weight(1f).clickable { onDiscoverPick(kw) }
-                            ) {
-                                Text(
-                                    label, style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 9.dp)
-                                )
-                            }
-                        }
-                        if (pair.size == 1) Spacer(Modifier.weight(1f))
-                    }
-                }
-            }
+            // 发现页签：自包含的丰富发现页（榜单热词 / 12 分类 / 页内结果 + 排序筛选 / 换一批 / 加载更多）。
+            // 它自己在发现页内部切换首页与结果列表，不改 phase、不依赖 MainActivity 新增状态；
+            // 点书仍走 onPick（MainActivity 的详情/下载流程），「在搜索页再搜」才走 onDiscoverPick。
+            "discover" -> FanqieDiscoverPage(
+                onPick = onPick,
+                onSearchInSearchTab = onDiscoverPick,
+                modifier = Modifier.fillMaxSize()
+            )
 
             "list" -> {
                 if (results.isEmpty()) {

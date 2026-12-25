@@ -627,7 +627,7 @@ body{margin:0}
         <a class="btn btn-ghost" href="https://github.com/ZPW38/wearbook">查看源码</a>
       </div>
       <p class="meta">
-        最新 <code>v2.0.3</code> · 约 4 MB（含朗读引擎）· Android 7.0+ · GPL-3.0 · 离线运行，不收集任何数据
+        最新 <code>v2.1.0</code> · 约 4 MB（含朗读引擎）· Android 7.0+ · GPL-3.0 · 离线运行，不收集任何数据
        </p>
         <div class="dl-card ripple">
           <div class="dl-row">
@@ -658,7 +658,7 @@ body{margin:0}
     <div class="stat"><b>4 MB</b><span>安装包（含朗读）</span></div>
     <div class="stat"><b>5</b><span>支持格式</span></div>
     <div class="stat"><b>0</b><span>上传的隐私</span></div>
-    <div class="stat"><b>172</b><span>单元测试</span></div>
+    <div class="stat"><b>183</b><span>单元测试</span></div>
   </div>
 
   <!-- 特点 -->
@@ -741,7 +741,7 @@ body{margin:0}
       <div class="step">
         <div>
           <b>选哪个包</b>
-          <p><code>wearbook-2.0.3-tts.apk</code>（约 4 MB）内置朗读，推荐；<code>wearbook-2.0.3-lite.apk</code>（约 1.25 MB）不带引擎。两个包签名相同，可直接互相覆盖。</p>
+          <p><code>wearbook-2.1.0-tts.apk</code>（约 4 MB）内置朗读，推荐；<code>wearbook-2.1.0-lite.apk</code>（约 1.25 MB）不带引擎。两个包签名相同，可直接互相覆盖。</p>
         </div>
       </div>
       <div class="step">
@@ -759,7 +759,7 @@ body{margin:0}
       <div class="step">
         <div>
           <b>其他安卓手表 / 手机</b>
-          <p><code>adb install -r wearbook-2.0.3-tts.apk</code></p>
+          <p><code>adb install -r wearbook-2.1.0-tts.apk</code></p>
         </div>
       </div>
       <div class="step">
@@ -847,6 +847,17 @@ body{margin:0}
     <h2>更新日志</h2>
     <p class="sub">只列最近几版。每条写清改了什么、为什么改，完整的在 <a href="https://github.com/ZPW38/wearbook/blob/main/CHANGELOG.md" style="color:var(--accent)">CHANGELOG.md</a>。</p>
     <div class="log-list">
+
+      <div class="log-item">
+        <div class="log-ver">v2.1.0 <span>团队协作大版本 · 阅读/发现/在线/书架</span></div>
+        <div class="log-body">
+          <p><b>阅读</b>：修「点插图总跳菜单」（按实际插图矩形盖透明点击层）；仿真翻页升级为手指跟手拖动卷页（松手按进度/速度翻完或弹回，支持前后、连续点按、RTL）；新增右手 RTL、点击区域预设/自定义、护眼色温、字体导入（.ttf/.otf）、基础竖排（纯文字翻页模式）。</p>
+          <p><b>发现</b>：热词榜（热读/脑洞/口碑，非官方实时榜）+ 热搜 8 词 + 12 分类；结果页支持章数排序、≥300/≥1000 章筛选、换一批、加载更多、封面/首字占位、听书警示。</p>
+          <p><b>在线</b>：书源状态自检（密钥/搜索/目录/正文）+ 可配置备用正文 batch_full 地址 + 下载缓存统计/清理；长按书可「更新全部书籍（只补新章）」＋书架底部进度/可停止/有更新提醒（30 分钟节流）；下载前预计章数/组数/耗时；「重新下载整本（覆盖更新）」保留 id 与进度书签。在线更新仍是增量：旧章是前缀时只下新增章。</p>
+          <p><b>书架</b>：4 套主题（青绿/琥珀/墨白/纸感，深浅自动）、封面真图/首字渐变占位、筛选（全部/在读/未读/已读完）、排序（最近阅读/最近添加/书名/章数）、隐藏已读完、列表/网格切换，设置持久化。</p>
+          <p class="log-fixed">单测 183 项、lint、TTS+Lite release 全绿。12 反馈/日志导出按用户决定不做。竖排为基础版、未做真机观感验收。</p>
+        </div>
+      </div>
 
       <div class="log-item">
         <div class="log-ver">v2.0.3 <span>密钥自动续期 / 每组 25 章 / 发现页签 / 仿真翻页</span></div>

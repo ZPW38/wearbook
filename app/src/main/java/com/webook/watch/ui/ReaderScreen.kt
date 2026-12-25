@@ -9,6 +9,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -23,6 +25,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -73,6 +76,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
@@ -84,6 +88,7 @@ import androidx.compose.ui.unit.sp
 import com.webook.watch.data.Bookmark
 import com.webook.watch.data.Chapter
 import com.webook.watch.data.ImageRef
+import com.webook.watch.data.ReaderExtraPrefs
 import com.webook.watch.data.SearchHit
 import com.webook.watch.data.Settings
 import com.webook.watch.data.chapterFitsBook
@@ -96,9 +101,14 @@ import com.webook.watch.text.PagePacker
 import com.webook.watch.text.LineBreaker
 import com.webook.watch.text.readerPaint
 import com.webook.watch.tts.Speaker
+import com.webook.watch.ui.reader.TapZone
+import com.webook.watch.ui.reader.curlShouldCommit
+import com.webook.watch.ui.reader.isForwardDrag
+import com.webook.watch.ui.reader.resolveTapZone
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -216,6 +226,24 @@ fun ReaderScreen(
     // 订阅设置变化：设置一改，本页（含各个面板）就会重新读取最新的值
     settings.rev
 
+    /*
+     * 阅读细节设置（2.0.4）：翻页方向 / 点击区域 / 护眼色温 / 导入字体 / 基础竖排。
+     * 存在独立的 ReaderExtraPrefs（自己的 SharedPreferences + rev），不动老的 Settings，
+     * 所以 MainActivity 不用改：ReaderScreen 与 TypoPanel 各自从 Context 拿同一个单例即可。
+     */
+    val readerCtx = LocalContext.current
+    val prefs = remember { ReaderExtraPrefs.get(readerCtx) }
+    prefs.rev    // 订阅扩展设置：任何一项改了都会让本页重新取下面这些值
+    val rtl = prefs.turnDirection == "rtl"
+    val warmStrength = prefs.warmStrength.coerceIn(0f, 1f)
+    val verticalPref = prefs.vertical
+    val fontPath = prefs.fontPath
+    val fontEpoch = prefs.fontEpoch
+    /** 自定义正文字体；null = 系统默认（没导入 / 文件丢了 / 解析失败都回退到这里） */
+    val customTypeface = remember(fontPath, fontEpoch) { ReaderExtraPrefs.loadTypeface(fontPath) }
+    /** 竖排是否真的应用在当前这份排版结果上（含图章节 / 滚动模式会退回横排） */
+    var verticalApplied by remember { mutableStateOf(false) }
+
     // 首次进入给一次操作说明，之后不再打扰
     var tip by remember { mutableStateOf(if (settings.readerTipsShown) null else FIRST_TIP) }
     var searching by remember { mutableStateOf(false) }
@@ -235,24 +263,58 @@ fun ReaderScreen(
 
     val scope = rememberCoroutineScope()
     val slide = remember { Animatable(0f) }   // 翻页横向滑动动画
-    /* 仿真翻页（readMode == "curl"）：旧页像纸一样从右往左掀起，露出下面一页 */
+    /*
+     * 仿真翻页（readMode == "curl"）：手指跟手拖动卷页 / 折痕。
+     *
+     * 状态约定（拖动与自动翻页共用同一套绘制）：
+     *   curlFrom = 当前已提交的页（pageIdx），curlTo = 目标页，curlDir = +1 下一页 / -1 上一页。
+     *   pageIdx 只在「提交」真正完成时才更新到 curlTo —— 松手弹回时页面不动。
+     *   拖动中进度取 curlDragP（指针每动一次同步更新，零延迟）；松手后的提交/弹回动画取 curlP。
+     *   curlJob / curlSeq 用来防止旧动画被取消后的 finally 清掉新一轮的状态。
+     */
     val curlP = remember { Animatable(0f) }
     var curlFrom by remember { mutableIntStateOf(-1) }
     var curlTo by remember { mutableIntStateOf(-1) }
     var curlDir by remember { mutableIntStateOf(0) }   // 1 = 下一页，-1 = 上一页
+    var curlDragging by remember { mutableStateOf(false) }
+    var curlDragP by remember { mutableFloatStateOf(0f) }
+    var curlJob by remember { mutableStateOf<Job?>(null) }
+    val curlSeq = remember { intArrayOf(0) }
     LaunchedEffect(chapterIdx) {
+        curlSeq[0]++
+        curlJob?.cancel()
         curlFrom = -1; curlTo = -1; curlDir = 0
+        curlDragging = false; curlDragP = 0f
         runCatching { curlP.snapTo(0f) }
+    }
+    // 切回普通翻页 / 滑动时，把可能还在跑的仿真动画收掉，避免两套绘制叠在一起
+    LaunchedEffect(settings.readMode) {
+        if (settings.readMode != "curl") {
+            curlSeq[0]++
+            curlJob?.cancel()
+            curlFrom = -1; curlTo = -1; curlDir = 0
+            curlDragging = false; curlDragP = 0f
+            runCatching { curlP.snapTo(0f) }
+        }
     }
 
     val density = LocalDensity.current
+    /** 松手速度阈值（px/s，按 dp 换算，不随屏幕密度漂） */
+    val flingPxPerSec = with(density) { 420.dp.toPx() }
     val bg = (if (dark) ReaderBackgrounds.dark else ReaderBackgrounds.light)
         .let { if (dark) it[settings.bgDark.coerceIn(it.indices)] else it[settings.bgLight.coerceIn(it.indices)] }
     val textColor = Color(bg.text)
     val fontSizePx = with(density) { settings.fontSizeOf(dark).sp.toPx() }
     val lineHeightPx = fontSizePx * settings.lineSpacingOf(dark)
     val paraGapPx = lineHeightPx * 0.6f
-    val paint = remember(fontSizePx, textColor) { readerPaint(fontSizePx, textColor.toArgb()) }
+    /** 竖排的列距：跟着行距滑杆走一点（默认 1.7 → 约 1.33 字宽一列） */
+    val verticalColW = fontSizePx * (settings.lineSpacingOf(dark) * 0.78f).coerceIn(1.08f, 1.55f)
+    val paint = remember(fontSizePx, textColor, customTypeface) {
+        readerPaint(fontSizePx, textColor.toArgb()).apply {
+            // 导入字体成功才换；null（没选 / 文件丢了 / 解析失败）保持系统默认
+            if (customTypeface != null) typeface = customTypeface
+        }
+    }
     val justify = settings.justify
 
     /* ---- 进度：按「字符数」算，而不是按页码 ---- */
@@ -340,8 +402,11 @@ fun ReaderScreen(
             }
         }
 
-        // 排版（章节/字号/尺寸变化时重算）
-        LaunchedEffect(chapterIdx, fontSizePx, settings.lineSpacingOf(dark), wPx, hPx, scrollMode, statusH) {
+        // 排版（章节/字号/尺寸/字体/竖排变化时重算）
+        LaunchedEffect(
+            chapterIdx, fontSizePx, settings.lineSpacingOf(dark), wPx, hPx, scrollMode, statusH,
+            customTypeface, verticalPref, padX, padY, textW, bodyH
+        ) {
             val ch = chapters.getOrNull(chapterIdx) ?: return@LaunchedEffect
             launch {
                 // 重排前先记下「当前停在哪个字」——改字号/行距/开关状态栏之后，
@@ -354,10 +419,29 @@ fun ReaderScreen(
                     )?.let { it.paraIndex to it.charStart }
                 } else null
 
-                val ls = LineBreaker.layout(ch.paragraphs, paint, textW, paint.textSize * 2, maxImgH)
-                val ps = PagePacker.pack(ls, bodyH, lineHeightPx, paraGapPx)
+                /*
+                 * 竖排（基础版）：只对翻页 / 仿真模式下的纯文字章节生效。
+                 * 含插图章节、滚动模式一律退回横排 —— 滚动模式是 LazyColumn 的横向绘制管线，
+                 * 插图行在竖排里也没有可用的旋转绘制；宁可整章回退，也不丢图。
+                 */
+                val useVertical = verticalPref && !scrollMode &&
+                    ch.paragraphs.none { parseImagePara(it) != null }
+                val ls = if (useVertical) {
+                    // 把「列高 bodyH」当作每列可用的长度：breakText 按字宽切列；
+                    // 段首列缩进两个字（firstLineIndent 在竖排里就是列顶缩进）。
+                    LineBreaker.layout(ch.paragraphs, paint, bodyH, paint.textSize * 2, 0f)
+                } else {
+                    LineBreaker.layout(ch.paragraphs, paint, textW, paint.textSize * 2, maxImgH)
+                }
+                // 竖排按「列」横向装页：每列占 verticalColW，一页宽 textW；段首列靠缩进区分，不再加段间距
+                val ps = if (useVertical) {
+                    PagePacker.pack(ls, textW, verticalColW, 0f)
+                } else {
+                    PagePacker.pack(ls, bodyH, lineHeightPx, paraGapPx)
+                }
                 lines = ls
                 pages = ps
+                verticalApplied = useVertical
                 laidOutChapter = chapterIdx      // 行表已换成这一章的，之后才能上报进度
                 // 定位优先级：段落跳转（搜索）> 页码（书签/目录）> 精确位置（续读/重排）
                 // pendingRestore 要先验一下段落号是不是属于这一章 —— 存档脏了（章号与段落号
@@ -475,6 +559,45 @@ fun ReaderScreen(
             if (scrollMode) scope.launch { scroller.scrollToItem(0, 0) }
         }
 
+        /**
+         * 自动翻页 / 点按 / 音量键触发的仿真翻页：从 0 动画到 1，动画完成后才把 pageIdx 提交到 target。
+         * 手指拖动松手走的是另一条路（从当前进度继续），见绘制修饰符里的 curl 拖动手势。
+         * 每次启动先 ++curlSeq：被取消的旧动画在 finally 里看到序号变了就不再清状态。
+         */
+        fun animateCurl(target: Int, dir: Int) {
+            val my = ++curlSeq[0]
+            curlJob?.cancel()
+            curlDragging = false
+            curlDragP = 0f
+            curlFrom = pageIdx
+            curlTo = target
+            curlDir = dir
+            curlJob = scope.launch {
+                try {
+                    curlP.snapTo(0f)
+                    curlP.animateTo(1f, tween(CURL_TURN_MS, easing = LinearEasing))
+                    if (curlSeq[0] == my) pageIdx = target
+                } finally {
+                    if (curlSeq[0] == my) {
+                        curlFrom = -1; curlTo = -1; curlDir = 0
+                        curlDragging = false; curlDragP = 0f
+                        runCatching { curlP.snapTo(0f) }
+                    }
+                }
+            }
+        }
+
+        /** 仿真模式下「这一翻最终要落到哪一页」：动画进行中算上还没提交的目标页，连点不丢页 */
+        fun curlLogicalPage(): Int = if (curlFrom >= 0 && curlTo >= 0) curlTo else pageIdx
+
+        /** 打断仿真动画并回到「只有 pageIdx 这一页」的静止态（不能在这里 suspend，进度归零交给下一次启动时做） */
+        fun dropCurlAnimation() {
+            curlSeq[0]++
+            curlJob?.cancel()
+            curlFrom = -1; curlTo = -1; curlDir = 0
+            curlDragging = false; curlDragP = 0f
+        }
+
         fun goNext(auto: Boolean = false) {
             if (pages.isEmpty()) return
             if (!auto) autoTick++
@@ -495,18 +618,18 @@ fun ReaderScreen(
                 }
                 return
             }
-            if (settings.readMode == "curl" && pageIdx < pages.size - 1) {
-                curlFrom = pageIdx; curlTo = pageIdx + 1; curlDir = 1
-                pageIdx = pageIdx + 1
-                scope.launch {
-                    curlP.snapTo(0f)
-                    curlP.animateTo(1f, tween(360, easing = LinearEasing))
-                    curlFrom = -1; curlTo = -1; curlDir = 0
-                    runCatching { curlP.snapTo(0f) }
+            if (settings.readMode == "curl") {
+                val logical = curlLogicalPage()
+                if (logical < pages.size - 1) {
+                    // 目标页还在本章内：真·仿真卷页
+                    animateCurl(logical + 1, 1)
+                    return
                 }
-                return
+                // 已经是本章最后一页：跨章不卷页，回退到普通切章（横向滑入 + gotoChapter）
+                dropCurlAnimation()
+                pageIdx = logical
             }
-            scope.launch { slide.snapTo(wPx); slide.animateTo(0f, tween(220)) }
+            scope.launch { slide.snapTo(if (prefs.turnDirection == "rtl") -wPx else wPx); slide.animateTo(0f, tween(220)) }
             if (pageIdx < pages.size - 1) { pageIdx++ }
             else if (chapterIdx < chapters.size - 1) gotoChapter(chapterIdx + 1)
         }
@@ -519,18 +642,17 @@ fun ReaderScreen(
                 }
                 return
             }
-            if (settings.readMode == "curl" && pageIdx > 0) {
-                curlFrom = pageIdx; curlTo = pageIdx - 1; curlDir = -1
-                pageIdx = pageIdx - 1
-                scope.launch {
-                    curlP.snapTo(0f)
-                    curlP.animateTo(1f, tween(360, easing = LinearEasing))
-                    curlFrom = -1; curlTo = -1; curlDir = 0
-                    runCatching { curlP.snapTo(0f) }
+            if (settings.readMode == "curl") {
+                val logical = curlLogicalPage()
+                if (logical > 0) {
+                    animateCurl(logical - 1, -1)
+                    return
                 }
-                return
+                // 本章第一页再往前：跨章回退到普通切章
+                dropCurlAnimation()
+                pageIdx = logical
             }
-            scope.launch { slide.snapTo(-wPx); slide.animateTo(0f, tween(220)) }
+            scope.launch { slide.snapTo(if (prefs.turnDirection == "rtl") wPx else -wPx); slide.animateTo(0f, tween(220)) }
             if (pageIdx > 0) { pageIdx-- }
             else if (chapterIdx > 0) gotoChapter(chapterIdx - 1)
         }
@@ -569,6 +691,10 @@ fun ReaderScreen(
                 hasNextChapter = chapterIdx < chapters.size - 1,
                 onNextChapter = { gotoChapter(chapterIdx + 1) },
                 onImageTap = { zoomImage = it },
+                tapPreset = prefs.tapPreset,
+                tapLeftPct = prefs.tapLeftPct,
+                tapRightPct = prefs.tapRightPct,
+                rtl = rtl,
                 /*
                  * 方屏状态栏在底部占一行，滚动内容要让开它。
                  * 用 statusH * 1.6 而不是 statusH：contentPadding 只是"内容结束后多留这么长"，
@@ -586,8 +712,48 @@ fun ReaderScreen(
             )
         }
 
+        /*
+         * 竖排页：逐列自上而下、列从右往左。
+         * 每个字按自身的横向步进（measureText）往下堆叠，与 LineBreaker 用 breakText(width = bodyH)
+         * 切出来的列严格对应，所以不会溢出列高。
+         * 这是「基础竖排」：汉字 / 标点 / 拉丁字母都直立居中排；不做标点避头尾、不横转西文、不排插图
+         * （含插图章节在排版阶段就整章回退横排，见上面的 LaunchedEffect）。
+         */
+        fun drawVerticalPage(canvas: android.graphics.Canvas, pageIndex: Int) {
+            val page = pages.getOrNull(pageIndex) ?: return
+            val ascent = paint.fontMetrics.ascent
+            val oneDp = with(density) { 1.dp.toPx() }
+            val twoDp = with(density) { 2.dp.toPx() }
+            val sixDp = with(density) { 6.dp.toPx() }
+            for (i in page.start until page.end) {
+                val ln = lines.getOrNull(i) ?: break
+                val j = i - page.start
+                val colLeft = padX + textW - (j + 1) * verticalColW
+                if (colLeft < padX - 0.5f) break
+                // 朗读高亮：正在念的那一列整列铺一层主色
+                if (i == speakLine && highlightArgb != 0) {
+                    val bg = android.graphics.Paint().apply { color = highlightArgb }
+                    canvas.drawRoundRect(
+                        colLeft - oneDp, padY - twoDp,
+                        colLeft + verticalColW + oneDp, padY + bodyH + twoDp,
+                        sixDp, sixDp, bg
+                    )
+                }
+                // 列顶缩进（段首列 = 两个字，存在 PageLine.indent 里）；ascent 为负：基线 = 字顶 - ascent
+                var baseline = padY + ln.indent - ascent
+                for (ch in ln.text) {
+                    val s = ch.toString()
+                    val cw = paint.measureText(s)
+                    val gx = colLeft + (verticalColW - cw) / 2f
+                    canvas.drawText(s, gx, baseline, paint)
+                    baseline += cw
+                }
+            }
+        }
+
         // 把一页的内容画到 canvas 上（原 drawWithCache 里的逻辑抽出来，仿真翻页要同时画两页）
         fun drawPageOn(canvas: android.graphics.Canvas, pageIndex: Int) {
+            if (verticalApplied) { drawVerticalPage(canvas, pageIndex); return }
             val page = pages.getOrNull(pageIndex) ?: return
             val oneDp = with(density) { 1.dp.toPx() }
             val twoDp = with(density) { 2.dp.toPx() }
@@ -635,8 +801,8 @@ fun ReaderScreen(
             canvas.restore()
         }
 
-        // 仿真翻页的「纸边」：一条带弧度的裁剪路径，edge 是折痕所在的 x
-        fun foldPath(edge: Float, p: Float): android.graphics.Path {
+        // 仿真翻页的「纸边」：一条带弧度的裁剪路径，edge 是折痕所在的 x；mirror = 右手模式（左右镜像）
+        fun foldPath(edge: Float, p: Float, mirror: Boolean): android.graphics.Path {
             val curve = wPx * 0.075f * kotlin.math.sin(p * kotlin.math.PI.toFloat())
             val path = android.graphics.Path()
             val topX = edge + curve * 0.55f
@@ -646,19 +812,27 @@ fun ReaderScreen(
             path.cubicTo(topX - wPx * 0.10f, hPx * 0.30f, botX + wPx * 0.04f, hPx * 0.68f, botX, hPx + 2f)
             path.lineTo(-2f, hPx + 2f)
             path.close()
+            if (mirror) {
+                // 右手模式：只镜像几何（裁剪路径），页面内容本身仍正常绘制、文字不会反
+                path.transform(android.graphics.Matrix().apply { setScale(-1f, 1f, wPx, 0f) })
+            }
             return path
         }
 
-        // 折痕处的阴影 + 微微的高光，让平面裁剪看起来像纸卷起来
-        fun drawFoldShade(canvas: android.graphics.Canvas, edge: Float) {
+        // 折痕处的阴影 + 微微的高光，让平面裁剪看起来像纸卷起来；mirror 时整条渐变镜像
+        fun drawFoldShade(canvas: android.graphics.Canvas, edge: Float, mirror: Boolean) {
             val sh = android.graphics.Paint()
+            val x0 = if (mirror) wPx - edge + 90f else edge - 90f
+            val x1 = if (mirror) wPx - edge - 34f else edge + 34f
             sh.shader = android.graphics.LinearGradient(
-                edge - 90f, 0f, edge + 34f, 0f,
+                x0, 0f, x1, 0f,
                 intArrayOf(0x00000000, 0x8A000000.toInt(), 0x26FFFFFF, 0x00000000),
                 floatArrayOf(0f, 0.72f, 0.86f, 1f),
                 android.graphics.Shader.TileMode.CLAMP
             )
-            canvas.drawRect(maxOf(0f, edge - 95f), 0f, minOf(wPx, edge + 36f), hPx, sh)
+            val l = if (mirror) maxOf(0f, wPx - edge - 36f) else maxOf(0f, edge - 95f)
+            val r = if (mirror) minOf(wPx, wPx - edge + 95f) else minOf(wPx, edge + 36f)
+            canvas.drawRect(l, 0f, r, hPx, sh)
         }
 
         val drawModifier = Modifier
@@ -674,37 +848,38 @@ fun ReaderScreen(
                         canvas.restore()
                         return@onDrawBehind
                     }
-                    val p = curlP.value.coerceIn(0f, 1f)
+                    // 拖动中直接用指针位置算出的进度（跟手、无动画延迟）；松手后的提交 / 弹回用 Animatable
+                    val p = (if (curlDragging) curlDragP else curlP.value).coerceIn(0f, 1f)
+                    val mirror = prefs.turnDirection == "rtl"
                     if (curlDir > 0) {
-                        // 下一页：底层是新页，旧页从右往左掀起
+                        // 下一页：底层是新页，旧页从右边被掀起（右手模式左右镜像）
                         drawPageOn(canvas, curlTo)
                         val edge = wPx * (1f - p * 0.98f)
                         canvas.save()
-                        canvas.clipPath(foldPath(edge, p))
+                        canvas.clipPath(foldPath(edge, p, mirror))
                         drawPageOn(canvas, curlFrom)
                         canvas.restore()
-                        drawFoldShade(canvas, edge)
+                        drawFoldShade(canvas, edge, mirror)
                     } else {
-                        // 上一页：底层是旧页，上一页从左边翻回来盖住它
+                        // 上一页：底层是当前页，上一页从左边翻回来盖住它（右手模式左右镜像）
                         drawPageOn(canvas, curlFrom)
                         val edge = wPx * p * 0.98f
                         canvas.save()
-                        canvas.clipPath(foldPath(edge, p))
+                        canvas.clipPath(foldPath(edge, p, mirror))
                         drawPageOn(canvas, curlTo)
                         canvas.restore()
-                        drawFoldShade(canvas, edge)
+                        drawFoldShade(canvas, edge, mirror)
                     }
                 }
             }
-            .pointerInput(Unit) {
-                // 命中测试：图片所在的**整行**（左右到版心边缘）再外扩 8dp 都算点中。
-                // 以前只认图片自己的那个矩形，点在图边上的留白就被当成"点了空白"，
-                // 接着走「点中间 = 开菜单」——用户看到的就是"我明明点的是图，怎么弹菜单"。
-                // 水平和垂直分开给容差，是因为这两条边"点偏"的原因不一样：
-                // · 横向：图是居中的，宽度常小于版心，左右那点留白用户一样认为"点在图上"；
-                // · 纵向：手指在手表这么小的屏上按下去，落点比屏幕像素粗得多（实测偏 10~20dp 很常见），
-                //   8dp 的容差根本不够 —— 这就是"有时候点图却弹了菜单"的主因：
-                //   点在图上被判成点空白，于是走了「点中间 = 开关菜单」。
+            /*
+             * 点按检测：key 带上画笔 / 版心几何 —— 以前写死 pointerInput(Unit)，闭包捕获的是
+             * 首次组合时的 paint / padX / lineHeightPx，换字体、改字号、开关状态栏之后命中矩形
+             * 还在用旧参数，于是「点图没反应 / 弹菜单」。几何一变就重建手势检测器。
+             * （图片本身的主点击路径是下面那层透明覆盖层，这里只是容差兜底 + 空白区翻页。）
+             */
+            .pointerInput(paint, padY, padX, textW, lineHeightPx, verticalApplied) {
+                // 命中测试：图片所在的**整行**（左右到版心边缘）再外扩容差都算点中。
                 val tol = 10.dp.toPx()
                 val vTol = 26.dp.toPx()
                 fun hitImageAt(x: Float, y: Float): ImageRef? {
@@ -721,30 +896,218 @@ fun ReaderScreen(
                     // 手表上"点一下"很容易被判成长按（按住超过 500ms）。以前长按一律开菜单，
                     // 所以点插图经常变成弹菜单；现在长按图 = 看图，只有按空白才开菜单。
                     onLongPress = { pos ->
-                        val hit = hitImageAt(pos.x, pos.y)
+                        val hit = if (verticalApplied) null else hitImageAt(pos.x, pos.y)
                         if (hit != null) { zoomImage = hit } else showOverlay = true
                     },
                     onTap = { offset ->
-                        val hit = hitImageAt(offset.x, offset.y)
+                        val hit = if (verticalApplied) null else hitImageAt(offset.x, offset.y)
                         if (hit != null) { zoomImage = hit; return@detectTapGestures }
 
                         val w = size.width
                         if (!settings.tapPaging) { showOverlay = !showOverlay; return@detectTapGestures }
-                        when {
-                            offset.x < w * 0.32f -> goPrev()
-                            offset.x > w * 0.68f -> goNext()
-                            else -> showOverlay = !showOverlay
+                        // 点击分区：经典 / 宽翻页 / 对半分 / 自定义比例；右手模式在 resolveTapZone 里对调
+                        when (resolveTapZone(
+                            offset.x, w.toFloat(), prefs.tapPreset, prefs.tapLeftPct, prefs.tapRightPct,
+                            prefs.turnDirection == "rtl"
+                        )) {
+                            TapZone.PREV -> goPrev()
+                            TapZone.NEXT -> goNext()
+                            TapZone.MENU -> showOverlay = !showOverlay
                         }
                     }
                 )
             }
-            .pointerInput(Unit) {
-                detectHorizontalDragGestures { _, dragAmount ->
-                    if (dragAmount < -30) goNext() else if (dragAmount > 30) goPrev()
+            .pointerInput(settings.readMode == "curl") {
+                if (settings.readMode != "curl") {
+                    // 普通翻页：横拖累计过阈值就翻一页（同样遵守左手 / 右手方向）
+                    var acc = 0f
+                    var fired = false
+                    val rtlNow = prefs.turnDirection == "rtl"
+                    detectHorizontalDragGestures(
+                        onDragStart = { acc = 0f; fired = false },
+                        onDragEnd = { acc = 0f; fired = false },
+                        onDragCancel = { acc = 0f; fired = false },
+                        onHorizontalDrag = { _, dragAmount ->
+                            if (fired) return@detectHorizontalDragGestures
+                            // 菜单 / 面板 / 看图器开着时，画布在它们下面，拖动不算翻页
+                            if (showOverlay || panel != Panel.NONE || zoomImage != null) {
+                                fired = true
+                                return@detectHorizontalDragGestures
+                            }
+                            acc += dragAmount
+                            if (abs(acc) >= 36.dp.toPx()) {
+                                fired = true
+                                if (isForwardDrag(acc, rtlNow)) goNext() else goPrev()
+                            }
+                        }
+                    )
+                    return@pointerInput
+                }
+                /*
+                 * 仿真翻页：手指跟手拖动（readMode == "curl"）。
+                 *   1. 先等横向移动超过 touchSlop（纵向拖动不抢，也不 consume，点按交给上面那个检测器）；
+                 *   2. 由拖动方向决定翻下一页还是上一页（右手模式左右镜像）；
+                 *   3. 实时把「已拖过的屏宽比例」写进 curlDragP —— 绘制直接读它，所以折痕 / 纸边跟着手指走；
+                 *   4. 松手：进度过阈值(30%) 或 沿翻页方向的速度够快 → 继续卷完并提交 pageIdx；
+                 *      否则动画弹回原页。明显往回甩一律弹回（判定在 curlShouldCommit）。
+                 *   5. 本章没有相邻页（首页往前 / 末页往后）：拖动期间不显示卷页，松手过阈值走普通切章。
+                 */
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    // 菜单 / 设置面板 / 看图器打开时，画布在它们下面：上面工具条、滑杆、列表的横向拖动
+                    // 绝不能被当成翻页（它们的 down 是被消费过的，而这里 requireUnconsumed = false 是为了
+                    // 兼容插图透明覆盖层自己的 down 消费）。这三个都是 Compose 状态，读的是最新值。
+                    if (showOverlay || panel != Panel.NONE || zoomImage != null) return@awaitEachGesture
+                    // 已有仿真动画在跑（自动翻页 / 点按 / 上一次松手）：不抢，让它播完
+                    if (curlFrom >= 0 || curlTo >= 0) return@awaitEachGesture
+                    val w = size.width.toFloat().coerceAtLeast(1f)
+                    val slop = viewConfiguration.touchSlop
+                    val rtlNow = prefs.turnDirection == "rtl"
+                    val startX = down.position.x
+                    val startY = down.position.y
+                    var lastX = startX
+                    var lastT = down.uptimeMillis
+                    var velocity = 0f          // px/s，+ 向右
+                    var decided = false
+                    var aborted = false
+                    var dir = 0                // +1 下一页，-1 上一页
+                    var target = -1            // 本章内的目标页；-1 = 没有相邻页或尚未决定
+                    var p = 0f
+                    // ---- 等横向 touchSlop ----
+                    while (!decided && !aborted) {
+                        val ev = awaitPointerEvent()
+                        val ch = ev.changes.firstOrNull { it.id == down.id }
+                        if (ch == null || !ch.pressed) { aborted = true; break }
+                        // 别的可交互控件（滑杆 / 列表等）已经消费了这次移动：不是我们的手势
+                        if (ch.isConsumed) { aborted = true; break }
+                        val dx = ch.position.x - startX
+                        val dy = ch.position.y - startY
+                        if (abs(dx) > slop && abs(dx) > abs(dy)) {
+                            decided = true
+                            ch.consume()
+                            lastX = ch.position.x
+                            lastT = ch.uptimeMillis
+                            dir = if (isForwardDrag(dx, rtlNow)) 1 else -1
+                            target = if (dir > 0) {
+                                if (pageIdx < pages.size - 1) pageIdx + 1 else -1
+                            } else {
+                                if (pageIdx > 0) pageIdx - 1 else -1
+                            }
+                            p = (abs(dx) / w).coerceIn(0f, 1f)
+                            if (target >= 0) {
+                                curlSeq[0]++
+                                curlJob?.cancel()
+                                curlFrom = pageIdx
+                                curlTo = target
+                                curlDir = dir
+                                curlDragging = true
+                                curlDragP = p
+                            }
+                        } else if (abs(dy) > slop && abs(dy) > abs(dx)) {
+                            aborted = true
+                            break
+                        }
+                    }
+                    if (decided) {
+                        // ---- 跟手：每一次移动都更新进度 ----
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            // ⚠️ 抬手事件（pressed=false）的位置和时间戳与上一次移动相同 / 更晚，
+                            // 拿它算速度会把松手速度稀释成 0.35 倍 —— 只对「还在按着」的移动事件计速。
+                            if (!ch.pressed) break
+                            val dt = (ch.uptimeMillis - lastT).coerceAtLeast(1L)
+                            val inst = (ch.position.x - lastX) * 1000f / dt
+                            // 指数平滑：手指抖动的瞬时速度不至于把关；最后一小段的速度仍占主导
+                            velocity = velocity * 0.35f + inst * 0.65f
+                            lastX = ch.position.x
+                            lastT = ch.uptimeMillis
+                            ch.consume()
+                            p = (abs(ch.position.x - startX) / w).coerceIn(0f, 1f)
+                            if (curlDragging) curlDragP = p
+                        }
+                        // 沿翻页方向的松手速度（>0 = 正朝翻页方向甩）
+                        val along = if (dir > 0) {
+                            if (rtlNow) velocity else -velocity
+                        } else {
+                            if (rtlNow) -velocity else velocity
+                        }
+                        val commit = curlShouldCommit(p, along, 0.30f, flingPxPerSec)
+                        if (curlDragging && target >= 0) {
+                            val fromP = curlDragP
+                            val my = ++curlSeq[0]
+                            curlJob?.cancel()
+                            curlJob = scope.launch {
+                                try {
+                                    curlP.snapTo(fromP)
+                                    // 先把 Animatable 对齐到手指松开的进度，再切回用 curlP.value 绘制：
+                                    // 否则中间可能有一帧读到 curlP 的旧值，纸边会闪一下
+                                    curlDragging = false
+                                    if (commit) {
+                                        // 剩下的路程按比例给时长：拖得越远收尾越快
+                                        val ms = ((1f - fromP).coerceIn(0f, 1f) * CURL_TURN_MS).toInt().coerceAtLeast(60)
+                                        curlP.animateTo(1f, tween(ms, easing = LinearEasing))
+                                        if (curlSeq[0] == my) pageIdx = target
+                                    } else {
+                                        // 没过阈值：弹回原页，pageIdx 从头到尾没动过
+                                        val ms = (fromP.coerceIn(0f, 1f) * CURL_SNAP_BACK_MS).toInt().coerceAtLeast(50)
+                                        curlP.animateTo(0f, tween(ms))
+                                    }
+                                } finally {
+                                    if (curlSeq[0] == my) {
+                                        curlFrom = -1; curlTo = -1; curlDir = 0
+                                        curlDragging = false; curlDragP = 0f
+                                        runCatching { curlP.snapTo(0f) }
+                                    }
+                                }
+                            }
+                        } else if (commit) {
+                            // 跨章：不卷页，回退普通切章（首页往前 / 末页往后由 goNext / goPrev 自己处理）
+                            if (dir > 0) goNext() else goPrev()
+                        } else if (curlDragging) {
+                            // 兜底：target 无效时不会置 curlDragging，这里只做状态保险
+                            curlDragging = false
+                            curlFrom = -1; curlTo = -1; curlDir = 0
+                        }
+                    }
                 }
             }
 
         if (!scrollMode) Box(drawModifier)
+
+        /*
+         * 翻页模式：给「当前页真正画出来的每一张插图」盖一层透明的可点击盒子。
+         *
+         * 坐标直接来自 imageRectsInRange（与 drawPageOn / drawInlineImage 同一套累加公式、
+         * 同一组 padX/padY/textW/lineHeightPx/画笔），所以肉眼看到的图在哪儿、可点区域就在哪儿，
+         * 不再依赖手势检测器里那套「整行 + 宽容差」的猜测，也不会被点空白区 = 开菜单的逻辑抢走。
+         * 点按 / 长按都进同一个放大查看器；拖动会由画布上的仿真手势消费掉，不影响翻页。
+         */
+        if (!scrollMode) {
+            val pgNow = pages.getOrNull(pageIdx)
+            if (pgNow != null && !verticalApplied) {
+                val rects = imageRectsInRange(
+                    lines, pgNow.start, pgNow.end, padY, padX, textW, lineHeightPx, 0f, paint
+                )
+                rects.forEach { (ref, r) ->
+                    if (r.width() > 0f && r.height() > 0f) {
+                        val wDp = with(density) { r.width().toDp() }
+                        val hDp = with(density) { r.height().toDp() }
+                        Box(
+                            Modifier
+                                .offset { IntOffset(r.left.roundToInt(), r.top.roundToInt()) }
+                                .size(wDp, hDp)
+                                .pointerInput(ref.path, r.left, r.top, r.right, r.bottom) {
+                                    detectTapGestures(
+                                        onTap = { zoomImage = ref },
+                                        onLongPress = { zoomImage = ref }
+                                    )
+                                }
+                        )
+                    }
+                }
+            }
+        }
 
         /* ---- 进度：定位到「第几段的第几个字」，防抖落盘 + 离开前强制落盘 ---- */
 
@@ -846,6 +1209,19 @@ fun ReaderScreen(
                     }
                 }
             }
+        }
+
+        /*
+         * 护眼色温：在正文 / 状态栏之上、所有菜单面板之下盖一层暖色。
+         * 强度 0 完全不画（零开销、零色偏）；1 约等于 30% 的暖琥珀，白底会变暖米色、黑底微暖不刺眼。
+         * 纯色透明 Box 不参与命中测试，不会挡住任何点击 / 拖动；面板与看图器画在它后面，保持原色。
+         */
+        if (warmStrength > 0f) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFFFFA24D).copy(alpha = warmStrength * 0.30f))
+            )
         }
 
         // 朗读：读完本页自动翻页
@@ -1300,6 +1676,12 @@ private const val SCROLL_CHUNK = 24
  */
 private const val SCROLL_TURN_MS = 380
 
+/** 仿真翻页：自动翻页 / 点按 / 音量键触发的整程卷页时长（毫秒）；拖动松手后的收尾按剩余进度折算 */
+private const val CURL_TURN_MS = 300
+
+/** 仿真翻页：拖动没过阈值松手后弹回原页的时长（毫秒，按已拖进度折算） */
+private const val CURL_SNAP_BACK_MS = 200
+
 /**
  * 滑动阅读（整章连续上下滚动）。
  * 用 LazyColumn 分块渲染，只绘制可见的几块 —— 长章节也不会一帧画几千行。
@@ -1320,6 +1702,13 @@ private fun ScrollBody(
     scroller: LazyListState,
     onLineAtTop: (Int) -> Unit,
     tapPaging: Boolean,
+    /** 点击区域预设：0 经典 / 1 宽翻页 / 2 对半分 / 3 自定义（新增参数，默认值保持老行为） */
+    tapPreset: Int = 0,
+    /** 自定义点击区左右百分比（仅 tapPreset == 3 时生效） */
+    tapLeftPct: Int = 30,
+    tapRightPct: Int = 30,
+    /** 右手模式：左右点击含义对调 */
+    rtl: Boolean = false,
     onTapCenter: () -> Unit,
     onPageDown: () -> Unit,
     onPageUp: () -> Unit,
@@ -1415,25 +1804,35 @@ private fun ScrollBody(
                     Modifier.padding(top = safeTopPad, bottom = safeBottomPad)
                 else Modifier
             )
-            .pointerInput(tapPaging) {
-            // 命中测试：图片所在整行（左右到版心边缘）+ 8dp 容差都算点中。
-            // 滚动模式下要先把屏幕坐标换算到「第几块的第几行」：用可见项的偏移，
-            // chunk 的起始行号就是它在全书里的行号。
+            /*
+             * key 必须带上 lines / paint / 几何参数：
+             * 以前只写 pointerInput(tapPaging)，闭包捕获的是首次组合时的 lines（那时还是空表）
+             * 与首次的 paint —— 排版完成、换字号、换字体之后，命中测试还在拿旧行表 / 旧画笔算矩形，
+             * 于是滚动模式下点图经常点不中（被判成翻页或开菜单）。这里任何一项变了都重建手势检测器。
+             */
+            .pointerInput(
+                tapPaging, lines, paint, padX, textW, lineHeightPx, paraGapPx,
+                tapPreset, tapLeftPct, tapRightPct, rtl
+            ) {
+            // 命中测试：用 imageRectsInRange 按每个可见块在列表里的真实偏移（item.offset，已含 contentPadding）
+            // 算出插图矩形，再外围放容差。屏幕 y 与 item.offset 同一坐标系（都是 LazyColumn 顶部起算）。
             val tol = 10.dp.toPx()
-            // 纵向容差同样放宽（理由见上面翻页模式那段注释）
+            // 纵向容差放宽（理由同翻页模式：手表上按偏 10~20dp 很常见）
             val vTol = 26.dp.toPx()
             fun hitImageAt(x: Float, y: Float): ImageRef? {
                 val info = scroller.layoutInfo
                 for (item in info.visibleItemsInfo) {
                     val chunk = chunks.getOrNull(item.index) ?: continue
-                    if (y < item.offset || y >= item.offset + item.size) continue
+                    // ⚠️ 不再要求 y 必须落在 [item.offset, item.offset + item.size) 内：
+                    // 那等于把容差在块边界上作废（手指恰好按在图上方一点、落在上一块里就点不中）。
+                    // 直接对可见块里的每张图做「矩形 + 容差」判定，跨块边界也稳。
                     val startG = item.index * SCROLL_CHUNK
                     val r = imageRectsInRange(
                         lines, startG, startG + chunk.size,
                         item.offset.toFloat(), padX, textW,
                         lineHeightPx, paraGapPx, paint
                     ).firstOrNull { (_, rect) ->
-                        x >= padX - tol && x <= padX + textW + tol &&
+                        x >= rect.left - tol && x <= rect.right + tol &&
                             y >= rect.top - vTol && y <= rect.bottom + vTol
                     }?.first
                     if (r != null) return r
@@ -1452,10 +1851,13 @@ private fun ScrollBody(
 
                     val w = size.width
                     if (!tapPaging) { onTapCenter(); return@detectTapGestures }
-                    when {
-                        offset.x < w * 0.28f -> onPageUp()
-                        offset.x > w * 0.72f -> onPageDown()
-                        else -> onTapCenter()
+                    // 与翻页模式共用同一套点击分区 / 左右手方向
+                    when (resolveTapZone(
+                        offset.x, w.toFloat(), tapPreset, tapLeftPct, tapRightPct, rtl
+                    )) {
+                        TapZone.PREV -> onPageUp()
+                        TapZone.NEXT -> onPageDown()
+                        TapZone.MENU -> onTapCenter()
                     }
                 }
             )

@@ -34,6 +34,10 @@ import com.webook.watch.data.BookMeta
  *
  * 本地导入的书没有番茄下载记录，不能直接在线更新 —— 主按钮就变成「搜同名书」：
  * 一键带书名去在线搜书并立刻搜索，选中对应版本下载后走 UpdateOffer（更新保留进度 / 两本都留）。
+ *
+ * 有在线来源时额外提供两件事（都只在 canUpdateOnline 时出现）：
+ *   - 「重新下载整本（覆盖更新）」：强制清掉本书缓存、重下完整目录并覆盖书架版本（保留进度）；
+ *   - 「更新全部书籍」：一次把书架上所有有番茄历史的书只补新章（由 MainActivity 编排）。
  */
 @Composable
 fun BookActionMenu(
@@ -43,7 +47,15 @@ fun BookActionMenu(
     onUpdateOnline: () -> Unit,
     onSearchSameName: () -> Unit,
     onDelete: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** 强制整本重下（有在线来源时才显示）；null 则不显示该入口 */
+    onForceRedownload: (() -> Unit)? = null,
+    /** 批量更新全部可更新的书；null（或 batchBusy）不显示/禁用 */
+    onUpdateAll: (() -> Unit)? = null,
+    /** 可批量更新的书数（用于文案） */
+    updateAllCount: Int = 0,
+    /** 批量更新进行中：菜单里显示为不可点的提示 */
+    batchBusy: Boolean = false
 ) {
     Box(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.68f)),
@@ -79,6 +91,42 @@ fun BookActionMenu(
                         contentPadding = PaddingValues(horizontal = 8.dp)
                     ) {
                         Text("在线更新（只补新章）", style = MaterialTheme.typography.labelMedium)
+                    }
+                    if (onForceRedownload != null) {
+                        TextButton(
+                            onClick = onForceRedownload,
+                            modifier = Modifier.fillMaxWidth().height(32.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp)
+                        ) {
+                            Text(
+                                "重新下载整本（覆盖更新）",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (batchBusy) {
+                        Text(
+                            "正在批量更新全部书籍…",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                            textAlign = TextAlign.Center
+                        )
+                    } else if (onUpdateAll != null) {
+                        TextButton(
+                            onClick = onUpdateAll,
+                            modifier = Modifier.fillMaxWidth().height(32.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp)
+                        ) {
+                            Text(
+                                if (updateAllCount > 0) "更新全部书籍（共 $updateAllCount 本 · 只补新章）" else "更新全部书籍（只补新章）",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 } else {
                     Button(

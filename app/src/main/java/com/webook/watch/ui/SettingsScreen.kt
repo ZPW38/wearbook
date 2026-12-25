@@ -146,7 +146,7 @@ fun SettingsScreen(
             // 在线搜书的每组章数：20 / 25 / 30 三档；改动只影响之后开始的下载。
             SliderRow(
                 "每组下载章数", settings.fanqieBatchSize.toFloat(), 20f, 30f, 5f,
-                { v -> " 章 / 组" }
+                { v -> "${Math.round(v)} 章 / 组" }
             ) { v ->
                 settings.fanqieBatchSize = Math.round(v).toInt()
                 onChange()
@@ -157,6 +157,8 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 6.dp)
             )
+            // 在线书源自检 / 备用正文地址 / 下载缓存清理（自包含）
+            FanqieSourceStatusPanel()
 
             Surface(
                 shape = RoundedCornerShape(16.dp),

@@ -127,8 +127,12 @@ object FanqieClient {
 
     private fun urlEnc(s: String): String = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
-    private fun http(method: String, host: String, path: String, headers: Map<String, String>, body: ByteArray? = null, timeoutMs: Int = 30000): Pair<Int, ByteArray> {
-        val conn = URL("https://$host$path").openConnection() as HttpURLConnection
+    private fun http(method: String, host: String, path: String, headers: Map<String, String>, body: ByteArray? = null, timeoutMs: Int = 30000): Pair<Int, ByteArray> =
+        httpUrl(method, "https://$host$path", headers, body, timeoutMs)
+
+    /** 与 [http] 相同，但直接请求一个完整 URL（备用正文源用）。 */
+    private fun httpUrl(method: String, url: String, headers: Map<String, String>, body: ByteArray? = null, timeoutMs: Int = 30000): Pair<Int, ByteArray> {
+        val conn = URL(url).openConnection() as HttpURLConnection
         conn.requestMethod = method
         conn.connectTimeout = timeoutMs
         conn.readTimeout = timeoutMs
@@ -199,7 +203,14 @@ object FanqieClient {
      * 签名的 GET 请求。参数列表会按原样拼成 query（不做 URL 编码，直接拼，
      * 与参考实现一致——它们用 & 拼接字符串，签名也是对同一字符串算的）。
      */
-    private fun signedGet(dev: Device, host: String, path: String, extra: List<Pair<String, String>>): ByteArray {
+    private fun signedGet(dev: Device, host: String, path: String, extra: List<Pair<String, String>>): ByteArray =
+        signedGetUrl(dev, "https://$host$path", extra)
+
+    /**
+     * 与 [signedGet] 同一套签名参数/请求头，但请求 [url] 指定的完整地址。
+     * 只给备用正文源用：备用端点按约定与官方 batch_full 同协议，X-Argus 等签名照常带上。
+     */
+    private fun signedGetUrl(dev: Device, url: String, extra: List<Pair<String, String>>): ByteArray {
         val tsMs = System.currentTimeMillis()
         val tsSec = tsMs / 1000
         val params = ArrayList<Pair<String, String>>().apply {
@@ -231,8 +242,8 @@ object FanqieClient {
             "X-Helios" to FqSign.encryptLadon(tsSec, random4()),
             "X-Argus" to FqSign.encryptArgus(qs, tsSec, dev.deviceId, VERSION_NAME, DEVICE_TYPE, OS_VERSION, java.util.Random().nextInt(0x7fffffff))
         )
-        val (code, data) = http("GET", host, path + "?" + qs, headers)
-        if (code != 200) throw RuntimeException("请求失败 HTTP $code: ${path}")
+        val (code, data) = httpUrl("GET", url + "?" + qs, headers)
+        if (code != 200) throw RuntimeException("请求失败 HTTP $code: ${runCatching { URL(url).path }.getOrDefault(url)}")
         return data
     }
 
@@ -480,6 +491,32 @@ object FanqieClient {
             // parseBatchResponse 只会把它当缺章跳过，最后表现成「还缺 N 章」并白等 3 轮。
             // 这里抛出去，让调用方重新 registerkey 换 key 后重试。
             throw SecretKeyExpiredException("secret_key 已过期（正文返回 Invalid），需要重新获取密钥")
+        }
+        return parseBatchResponse(text, itemIds, dev.secretKey)
+    }
+
+    /**
+     * 备用正文接口（可选，第三方 / 自建的 batch_full 兼容端点）。
+     *
+     * 只在主源 batch_full 在 refreshSecretKey 之后仍返回 Invalid 时由调用方尝试
+     * （见 MainActivity.fetchFanqieToWork）；官方链路的行为完全不依赖它。
+     * 请求参数、签名头与官方 batch_full 相同，只是把 host/路径前缀换成
+     * [FanqieBackupSource.batchUrl] 拼出来的地址；响应仍按官方结构解析、用官方密钥解密。
+     *
+     * @throws SecretKeyExpiredException 备用源也回了 Invalid（密钥同样无效，或端点不兼容）
+     * @throws RuntimeException 网络错误 / 非 200 / 响应格式或业务码异常
+     */
+    fun fetchChaptersBatchFromBackup(dev: Device, backupBaseUrl: String, bookId: String, itemIds: List<String>): Map<String, Chapter> {
+        if (itemIds.isEmpty()) return emptyMap()
+        require(itemIds.size <= BATCH_SIZE) { "一组最多 $BATCH_SIZE 章，实际 ${itemIds.size}" }
+        val url = FanqieBackupSource.batchUrl(backupBaseUrl) ?: throw RuntimeException("备用正文源地址为空或无效")
+        val raw = signedGetUrl(dev, url, listOf(
+            "book_id" to bookId, "item_ids" to itemIds.joinToString(","),
+            "novel_text_type" to "1", "req_type" to "1"
+        ))
+        val text = String(raw, Charsets.UTF_8)
+        if (isContentUnavailable(text, itemIds)) {
+            throw SecretKeyExpiredException("备用正文源也返回 Invalid（密钥无效或接口不兼容）")
         }
         return parseBatchResponse(text, itemIds, dev.secretKey)
     }
