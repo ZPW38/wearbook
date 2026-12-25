@@ -153,8 +153,46 @@ class FanqieBatchParseTest {
     }
 
     @Test
-    fun `批量上限是 20 章`() {
-        assertEquals(20, FanqieClient.BATCH_SIZE)
-        assertEquals(20, FanqieWorkStore.DEFAULT_GROUP_SIZE)   // 一个落盘组 = 一次请求
+    fun `批量上限是 25 章`() {
+        assertEquals(25, FanqieClient.BATCH_SIZE)
+        assertEquals(25, FanqieWorkStore.DEFAULT_GROUP_SIZE)   // 一个落盘组 = 一次请求
+    }
+
+    /* ---------------- 设备被风控（整批 Invalid）识别 ---------------- */
+
+    @Test
+    fun `请求的章全是 Invalid 时判定为正文取不到（密钥过期）`() {
+        val ids = listOf("700", "701", "702")
+        val json = response("700" to null, "701" to null, "702" to null)
+        assertTrue(FanqieClient.isContentUnavailable(json, ids))
+        // 真实风控响应里的 crypt_status=2 也认
+        val data = JSONObject()
+        for (id in ids) data.put(id, JSONObject().put("content", "Invalid").put("crypt_status", 2).put("code", 0))
+        val real = JSONObject().put("code", 0).put("message", "SUCCESS").put("data", data).toString()
+        assertTrue(FanqieClient.isContentUnavailable(real, ids))
+    }
+
+    @Test
+    fun `有任意一章正常内容就不算正文取不到（密钥过期）`() {
+        val json = response(
+            "710" to chapterXhtml("ok", listOf("z")),
+            "711" to null
+        )
+        assertTrue(!FanqieClient.isContentUnavailable(json, listOf("710", "711")))
+    }
+
+    @Test
+    fun `空响应、空 data、错误码都不算正文取不到（密钥过期）（交给原有限流路径处理）`() {
+        assertTrue(!FanqieClient.isContentUnavailable("", listOf("1")))
+        assertTrue(!FanqieClient.isContentUnavailable("""{"code":0,"data":{}}""", listOf("1")))
+        assertTrue(!FanqieClient.isContentUnavailable("""{"code":-1,"message":"err"}""", listOf("1")))
+        assertTrue(!FanqieClient.isContentUnavailable("""{"code":0,"data":{"1":{"content":"Invalid"}}}""", listOf("2")))
+        assertTrue(!FanqieClient.isContentUnavailable("<html>502</html>", listOf("1")))
+    }
+
+    @Test
+    fun `正常加密响应不算正文取不到（密钥过期）`() {
+        val json = response("720" to chapterXhtml("第1章", listOf("正文")))
+        assertTrue(!FanqieClient.isContentUnavailable(json, listOf("720")))
     }
 }

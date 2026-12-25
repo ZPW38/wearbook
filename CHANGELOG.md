@@ -8,6 +8,36 @@
 
 ---
 
+## v2.0.3
+
+> 2026-12-25：修「下了一本书设备就被永久风控」——其实不是风控，是本地缓存的 `secret_key` 过期；顺手把每组件数从 20 提到 25，并在设置里加了 20/25/30 滑块。
+
+### 密钥过期自动续期（不是风控 / 不是接口改版）
+
+- **症状**：下载时所有章都失败，进度停在 0，重试 3 轮后报「还缺 N 章」。抓包看 `batch_full` / `full` 返回 `200 + code=0 + crypt_status=2 + content="Invalid"`（连早就下过的老章也一样），而搜索/目录接口正常。
+- **排查结论**：
+  - 换全新注册的设备身份（连试 3 个）、换 App 版本号、换书、换 API 域名 —— 结果完全相同，全是 Invalid → **不是设备被风控**；
+  - **用同一个 device_id 重新调 `registerkey` 换一把 secret_key，同一章立刻恢复**（`crypt_status=0`，正文正常解密）→ 是服务端 `keyver` 轮换后本地缓存的 secret_key 过期。
+- **修复**：
+  - 新增 `FanqieClient.SecretKeyExpiredException` + 纯函数 `isContentUnavailable()`：识别整组 `content="Invalid"`（个别章 Invalid 不算）；
+  - 新增 `FanqieClient.refreshSecretKey(dir, dev)`：用**原 device_id** 重新 registerkey，只换 key 并写回 `device.json`，不换设备、不清数据；
+  - 下载内核 `fetchFanqieToWork` 捕获过期异常后自动刷新 key、等 **1.5 秒**（registerkey 本身也算一次请求，等太短第一组只回 1 章），再重试该组；每次下载最多自动刷新 1 次，避免死循环。
+- **模拟器实测**：人为写入过期 key → 开始下载 → 日志出现 `secret_key expired, refreshing key and retrying group` → `device.json` 里的 key 换成新值 → 20/40/…/160 章持续落盘；旧版在该场景会白等 3 轮 15 秒后失败。
+
+### 每组 20 → 25 章（可调 20 / 25 / 30）
+
+- 实测（同一把新 key，2.6 秒间隔 × 3 组）：20 / 25 / 30 均满员，35 只回 30（上限 30）。取 **25**：比上限留余量，比 20 少 20% 请求；`FanqieClient.BATCH_SIZE` 与 `FanqieWorkStore.DEFAULT_GROUP_SIZE` 同步改为 25。
+- 设置页新增「**每组下载章数**」滑块（20 / 25 / 30，默认 25），`Settings.fanqieBatchSize` 持久化；`fanqieWork()` 用该值建 `FanqieWorkStore`，下载/更新/续传都生效。
+- 注意：改档位后，暂停中的任务按新分组边界找缓存，旧分组里已下好的章可能被当成缺章再下一次（不影响已导入的书）。
+
+### 验证
+
+- 单测 **172 项**（fanqie 包 52 项，含新增 4 项 Invalid/正常内容识别测试）；`:app:assembleTtsDebug` 编译通过。
+- 模拟器（WearOS 5，圆屏 450×450）实测密钥自动刷新及分组落盘；批量大小 20/25/30/35 用真实接口实测。
+- 未做：真机回归（用户手表 NIK-AL00 暂未在测试时连接）；「发现」页签尚未实现（待定方案）。
+
+---
+
 ## v2.0.2
 
 > 两个纠正 + 两个体验修复：① 上一版把「15 秒」误用到了**组间隔**上（下载慢成 8 分钟/650 章）——用户的意思是 **重试间隔 15 秒**，**组间隔 2.5 秒**就够；② 书架「在线更新」之前会重新下载整本，现在**只补新增章节**（旧章一个都不重下；已是最新则零下载）；③ 本地导入、没有番茄记录的书，长按菜单从「在线更新（禁用）」改成 **一键「搜同名书」**。

@@ -1689,7 +1689,7 @@ class MainActivity : ComponentActivity() {
 
     private fun fanqieDir(): File = File(filesDir, "fanqie").apply { mkdirs() }
 
-    private fun fanqieWork(): FanqieWorkStore = FanqieWorkStore(fanqieDir())
+    private fun fanqieWork(): FanqieWorkStore = FanqieWorkStore(fanqieDir(), groupSize = settings.fanqieBatchSize)
 
     /** 刷新选中范围里已落盘的章数（进详情、调范围后调用）。 */
     private fun refreshFanqieCached() {
@@ -1952,7 +1952,10 @@ class MainActivity : ComponentActivity() {
         // 重试间隔：15 秒（首轮不等）。用户实测 15 秒的冷却足够，不需要 30/60 秒。
         val retryWaits = intArrayOf(0, 15_000, 15_000, 15_000)
         var completed = work.cachedCount(bookId, from, to)
-        val dev = FanqieClient.getDevice(fanqieDir())
+        var dev = FanqieClient.getDevice(fanqieDir())
+        // secret_key 过期时服务端会回 crypt_status=2 + "Invalid"。同一个 device_id 重新
+        // registerkey 换一把 key 就能恢复（实测），所以每次下载最多自动刷新 1 次。
+        var keyRefreshed = false
         val rnd = java.util.concurrent.ThreadLocalRandom.current()
 
         for ((roundIdx, waitMs) in retryWaits.withIndex()) {
@@ -1988,7 +1991,24 @@ class MainActivity : ComponentActivity() {
                 val got = LinkedHashMap<String, FanqieClient.Chapter>()
                 var reqError: Throwable? = null
                 try {
-                    got.putAll(FanqieClient.fetchChaptersBatch(dev, bookId, ids))
+                    var attempt = 0
+                    while (true) {
+                        try {
+                            got.clear()
+                            got.putAll(FanqieClient.fetchChaptersBatch(dev, bookId, ids))
+                            break
+                        } catch (e: FanqieClient.SecretKeyExpiredException) {
+                            if (keyRefreshed || attempt >= 1) throw e
+                            attempt++
+                            keyRefreshed = true
+                            android.util.Log.w("WearBookFanqie", "secret_key expired, refreshing key and retrying group")
+                            onStatus(completed, total, "密钥过期，正在重新获取…")
+                            dev = FanqieClient.refreshSecretKey(fanqieDir(), dev)
+                            // registerkey 本身也算一次请求，紧接着发批量会被当成过快 →
+                            // 只回 1 章。这里等 1.5 秒，让刷新后的第一组也能满员。
+                            delay(1_500L)
+                        }
+                    }
                 } catch (e: Throwable) {
                     reqError = e
                     android.util.Log.w("WearBookFanqie", "batch group ${gs / groupSize + 1} failed: ${e.message}")

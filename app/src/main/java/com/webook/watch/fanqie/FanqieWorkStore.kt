@@ -190,6 +190,6 @@ class FanqieWorkStore(
     }
 
     companion object {
-        const val DEFAULT_GROUP_SIZE = 20
+        const val DEFAULT_GROUP_SIZE = 25
     }
 }

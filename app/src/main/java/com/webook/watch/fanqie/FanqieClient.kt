@@ -26,6 +26,17 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object FanqieClient {
 
+    /**
+     * 正文取不到：batch_full / full 返回 200 + code=0，但内容全是
+     * `content="Invalid"`、`crypt_status=2`。
+     *
+     * 实测（2026-12-25）：**同一个 device_id 重新调 registerkey 换一把 secret_key，
+     * 同一章立刻恢复**（crypt_status=0、正文可解密）。所以这不是设备被风控、
+     * 也不是接口改版 —— 是本地缓存的 secret_key 过期（服务端 keyver 轮换）。
+     * 调用方应重新 registerkey 后重试一次，不要清数据、也不要换设备。
+     */
+    class SecretKeyExpiredException(message: String) : RuntimeException(message)
+
     private const val HOST_API = "api5-normal-sinfonlinec.fqnovel.com"
     private const val HOST_REG = "log.snssdk.com"
     private const val HOST_READ = "reading.snssdk.com"
@@ -90,6 +101,23 @@ object FanqieClient {
         val dev = register(dir)
         deviceFile(dir).writeText(dev.toJson())
         return dev
+    }
+
+    /**
+     * secret_key 过期（服务端 keyver 轮换）时用同一个 device_id 重新换一把 key。
+     *
+     * **不换 device_id**：换设备没用（实测新设备一样拿不到），只会白白丢历史。
+     * 换完写回 device.json，后续请求直接用新 key。
+     *
+     * @return 刷新后的设备；失败时抛出（调用方按普通网络错误处理）
+     */
+    @Synchronized
+    fun refreshSecretKey(dir: File, dev: Device): Device {
+        dir.mkdirs()
+        val fresh = dev.copy(secretKey = registerKey(dev))
+        if (fresh.secretKey.isEmpty()) throw RuntimeException("重新获取密钥失败（registerkey 返回空）")
+        deviceFile(dir).writeText(fresh.toJson())
+        return fresh
     }
 
     private fun randomHex(n: Int): String {
@@ -421,10 +449,11 @@ object FanqieClient {
     /**
      * 单次批量请求最多要多少章。
      *
-     * 实测（2026-12）：一次 30 章还能全给，50 章只回 30；为了留余量取 20，
-     * 正好等于 [FanqieWorkStore.groupSize] 的默认值 —— 一个落盘组 = 一次请求。
+     * 实测（2026-12-25，2.6 秒间隔 × 3 组）：20、25、30 都能满员，35 只回 30。
+     * 取 25 —— 比上限 30 留了余量，又比 20 少 20% 请求数；正好等于
+     * [FanqieWorkStore.groupSize] 的默认值 —— 一个落盘组 = 一次请求。
      */
-    const val BATCH_SIZE = 20
+    const val BATCH_SIZE = 25
 
     /**
      * 批量取一章组（batch_full），**只发一次请求**，组间节流由调用方负责。
@@ -446,7 +475,35 @@ object FanqieClient {
             "novel_text_type" to "1", "req_type" to "1"
         ))
         val text = String(raw, Charsets.UTF_8)
+        if (isContentUnavailable(text, itemIds)) {
+            // secret_key 过期时服务端会回 crypt_status=2 + content="Invalid"，
+            // parseBatchResponse 只会把它当缺章跳过，最后表现成「还缺 N 章」并白等 3 轮。
+            // 这里抛出去，让调用方重新 registerkey 换 key 后重试。
+            throw SecretKeyExpiredException("secret_key 已过期（正文返回 Invalid），需要重新获取密钥")
+        }
         return parseBatchResponse(text, itemIds, dev.secretKey)
+    }
+
+    /**
+     * 判断 batch_full 响应是不是「正文整体取不到」而不是普通的限流缺章（纯函数，便于单测）。
+     *
+     * 判据：code=0、data 里至少回了一个请求内的 item，且所有回了的 item 都是
+     * `content="Invalid"`。只回了一部分有效章、其余是 Invalid 的情况不算
+     * （可能只是个别章被锁 / 被限流）。
+     */
+    fun isContentUnavailable(text: String, itemIds: List<String>): Boolean {
+        if (text.isBlank()) return false
+        val root = runCatching { JSONObject(text) }.getOrNull() ?: return false
+        if (root.optInt("code", 0) != 0) return false
+        val data = root.optJSONObject("data") ?: return false
+        var seen = 0
+        for (id in itemIds) {
+            val o = data.optJSONObject(id) ?: continue
+            seen++
+            val content = o.optString("content")
+            if (content != "Invalid") return false
+        }
+        return seen > 0
     }
 
     /**

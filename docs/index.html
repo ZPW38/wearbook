@@ -627,7 +627,7 @@ body{margin:0}
         <a class="btn btn-ghost" href="https://github.com/ZPW38/wearbook">查看源码</a>
       </div>
       <p class="meta">
-        最新 <code>v2.0.2</code> · 约 4 MB（含朗读引擎）· Android 7.0+ · GPL-3.0 · 离线运行，不收集任何数据
+        最新 <code>v2.0.3</code> · 约 4 MB（含朗读引擎）· Android 7.0+ · GPL-3.0 · 离线运行，不收集任何数据
        </p>
         <div class="dl-card ripple">
           <div class="dl-row">
@@ -658,7 +658,7 @@ body{margin:0}
     <div class="stat"><b>4 MB</b><span>安装包（含朗读）</span></div>
     <div class="stat"><b>5</b><span>支持格式</span></div>
     <div class="stat"><b>0</b><span>上传的隐私</span></div>
-    <div class="stat"><b>168</b><span>单元测试</span></div>
+    <div class="stat"><b>172</b><span>单元测试</span></div>
   </div>
 
   <!-- 特点 -->
@@ -741,7 +741,7 @@ body{margin:0}
       <div class="step">
         <div>
           <b>选哪个包</b>
-          <p><code>wearbook-2.0.2-tts.apk</code>（约 4 MB）内置朗读，推荐；<code>wearbook-2.0.2-lite.apk</code>（约 1.25 MB）不带引擎。两个包签名相同，可直接互相覆盖。</p>
+          <p><code>wearbook-2.0.3-tts.apk</code>（约 4 MB）内置朗读，推荐；<code>wearbook-2.0.3-lite.apk</code>（约 1.25 MB）不带引擎。两个包签名相同，可直接互相覆盖。</p>
         </div>
       </div>
       <div class="step">
@@ -759,7 +759,7 @@ body{margin:0}
       <div class="step">
         <div>
           <b>其他安卓手表 / 手机</b>
-          <p><code>adb install -r wearbook-2.0.2-tts.apk</code></p>
+          <p><code>adb install -r wearbook-2.0.3-tts.apk</code></p>
         </div>
       </div>
       <div class="step">
@@ -847,6 +847,15 @@ body{margin:0}
     <h2>更新日志</h2>
     <p class="sub">只列最近几版。每条写清改了什么、为什么改，完整的在 <a href="https://github.com/ZPW38/wearbook/blob/main/CHANGELOG.md" style="color:var(--accent)">CHANGELOG.md</a>。</p>
     <div class="log-list">
+
+      <div class="log-item">
+        <div class="log-ver">v2.0.3 <span>密钥自动续期 / 每组 25 章 / 设置滑块</span></div>
+        <div class="log-body">
+          <p><b>「设备被永久风控」其实是密钥过期</b>：正文全返回 <code>crypt_status=2 + Invalid</code> 时，实测换 3 个全新设备、换版本号、换书都没用，而<b>用同一个 device_id 重新 registerkey 换把 secret_key 立刻恢复</b>。现在检测到整组 Invalid 会自动刷新密钥、等 1.5 秒后重试该组，不用清数据、也不用换设备。</p>
+          <p><b>每组从 20 章提到 25 章</b>：实测 20 / 25 / 30 都能满员，35 只回 30；取 25 比上限留余量、比 20 少 20% 请求。设置页新增「每组下载章数」滑块，可在 <b>20 / 25 / 30</b> 之间调（默认 25），下载、在线更新、续传都生效。</p>
+          <p class="log-fixed">单测 172 项全绿。模拟器实测：写入过期 key → 日志 <code>secret_key expired, refreshing key and retrying group</code> → 新 key 写回 device.json → 章节持续成组落盘。</p>
+        </div>
+      </div>
 
       <div class="log-item">
         <div class="log-ver">v2.0.2 <span>增量更新 / 2.5 秒组间隔</span></div>

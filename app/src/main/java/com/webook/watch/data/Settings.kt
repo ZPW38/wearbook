@@ -78,6 +78,26 @@ class Settings(ctx: Context) {
         set(v) = sp.edit().putFloat("rate", v).apply()
 
     /**
+     * 在线搜书「每组章数」：一次 batch_full 请求向番茄要多少章 / 一个落盘组多大。
+     *
+     * 只允许 20 / 25 / 30 三档（设置里是滑块）。实测（2026-12-25，2.6 秒间隔）：
+     * 20、25、30 都能满员，35 只回 30。默认 25（比上限留余量，比 20 少 20% 请求）。
+     * 注意：改这个值会让正在进行的暂停任务按新的分组边界找缓存，旧分组里已下好的章
+     * 可能被当成缺章重下一次（不会坏书、不会丢已导入的书）。
+     */
+    var fanqieBatchSize: Int
+        get() = sp.getInt("fq_batch", 25).let { if (it == 20 || it == 25 || it == 30) it else 25 }
+        set(v) {
+            val n = when {
+                v <= 20 -> 20
+                v <= 25 -> 25
+                else -> 30
+            }
+            sp.edit().putInt("fq_batch", n).apply()
+            rev++
+        }
+
+    /**
      * 朗读引擎选择：
      *   auto    = 自动（有内置就用内置，反正是我们自己带的；想用系统的去下面选）
      *   builtin = 强制内置 eSpeak（不依赖任何系统组件，音质一般但一定能出声）

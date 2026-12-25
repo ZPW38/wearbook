@@ -143,6 +143,20 @@ fun SettingsScreen(
             SliderRow("朗读速度", rate, 0.5f, 1.5f, 0.05f, { v -> String.format(java.util.Locale.ROOT, "%.2f 倍", v) }) {
                 rate = it; settings.speechRate = it; onChange()
             }
+            // 在线搜书的每组章数：20 / 25 / 30 三档；改动只影响之后开始的下载。
+            SliderRow(
+                "每组下载章数", settings.fanqieBatchSize.toFloat(), 20f, 30f, 5f,
+                { v -> " 章 / 组" }
+            ) { v ->
+                settings.fanqieBatchSize = Math.round(v).toInt()
+                onChange()
+            }
+            Text(
+                "在线搜书每次向书源请求的章节数，可选 20 / 25 / 30，默认 25；30 也能满员，网络差时选小一点更稳。",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 6.dp)
+            )
 
             Surface(
                 shape = RoundedCornerShape(16.dp),
