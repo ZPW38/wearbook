@@ -757,6 +757,15 @@ class MainActivity : ComponentActivity() {
                                 onRetry = { fanqieRetry() },
                                 onDismissError = { fanqieDismissError() },
                                 onOpenHistory = { fqError = null; fqPhase = "history"; refreshFanqieHistory() },
+                                onOpenDiscover = { fqError = null; fqPhase = "discover" },
+                                onOpenSearchTab = { fqError = null; fqPhase = "search" },
+                                onDiscoverPick = { kw ->
+                                    if (fqJob?.isActive != true) {
+                                        fqUpdateMeta = null
+                                        fqQuery = kw
+                                        startFanqieSearch()
+                                    }
+                                },
                                 onHistoryPick = { r -> pickFanqieHistory(r) },
                                 onHistoryRemove = { r -> removeFanqieHistory(r) },
                                 onlineUpdate = fqUpdateMeta != null
@@ -1733,6 +1742,7 @@ class MainActivity : ComponentActivity() {
         if (fqAudioConfirm) { fqAudioConfirm = false; return }
         when (fqPhase) {
             "history" -> fqPhase = "search"
+            "discover" -> { fqError = null; fqPhase = "search" }
             "downloading" -> {
                 // 返回 = 暂停：已落盘的章组保留，历史里记一笔「已暂停」，回头点记录能接着补
                 fqJob?.cancel(); fqJob = null

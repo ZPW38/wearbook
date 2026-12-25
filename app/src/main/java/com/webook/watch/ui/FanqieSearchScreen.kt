@@ -75,6 +75,12 @@ fun FanqieSearchScreen(
     onRetry: () -> Unit,
     onDismissError: () -> Unit,
     onOpenHistory: () -> Unit,
+    /** 打开「发现」页签（按分类/关键词直接找书） */
+    onOpenDiscover: () -> Unit = {},
+    /** 从「发现」回到搜索页签 */
+    onOpenSearchTab: () -> Unit = {},
+    /** 在「发现」里点了一个分类关键词 → 立即搜它 */
+    onDiscoverPick: (String) -> Unit = {},
     onHistoryPick: (FanqieHistoryStore.Record) -> Unit,
     onHistoryRemove: (FanqieHistoryStore.Record) -> Unit,
     /** true = 这次是书架长按「在线更新」的全屏流程（只补新章；出错时重试/返回走更新专用路径） */
@@ -99,7 +105,17 @@ fun FanqieSearchScreen(
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
-                if (phase == "search" || phase == "list" || phase == "detail" || phase == "error") {
+                if (phase == "discover") {
+                    TextButton(onClick = onOpenSearchTab, modifier = Modifier.padding(end = 0.dp)) {
+                        Text("搜索", style = MaterialTheme.typography.labelSmall)
+                    }
+                    TextButton(onClick = onOpenHistory, modifier = Modifier.padding(end = 4.dp)) {
+                        Text("记录", style = MaterialTheme.typography.labelSmall)
+                    }
+                } else if (phase == "search" || phase == "list" || phase == "detail" || phase == "error") {
+                    TextButton(onClick = onOpenDiscover, modifier = Modifier.padding(end = 0.dp)) {
+                        Text("发现", style = MaterialTheme.typography.labelSmall)
+                    }
                     TextButton(onClick = onOpenHistory, modifier = Modifier.padding(end = 4.dp)) {
                         Text("记录", style = MaterialTheme.typography.labelSmall)
                     }
@@ -134,6 +150,42 @@ fun FanqieSearchScreen(
                 if (error != null) {
                     Text(error, style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.error)
+                }
+            }
+
+            "discover" -> Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    "按分类随便逛逛，点一下直接搜",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                val cats = listOf(
+                    "都市" to "都市", "悬疑" to "悬疑", "科幻" to "科幻", "历史" to "历史",
+                    "言情" to "言情", "玄幻" to "玄幻", "修仙" to "修仙", "系统流" to "系统流",
+                    "无限流" to "无限流", "末世" to "末世", "克苏鲁" to "克苏鲁", "游戏" to "游戏"
+                )
+                cats.chunked(2).forEach { pair ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        pair.forEach { (label, kw) ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.weight(1f).clickable { onDiscoverPick(kw) }
+                            ) {
+                                Text(
+                                    label, style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 9.dp)
+                                )
+                            }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
                 }
             }
 

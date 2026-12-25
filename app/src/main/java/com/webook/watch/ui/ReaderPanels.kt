@@ -459,7 +459,7 @@ fun TypoPanel(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)
         )
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-            listOf("page" to "翻页（一屏一页）", "scroll" to "滑动（连续上下滚）").forEach { (v, label) ->
+            listOf("page" to "翻页", "curl" to "仿真翻页", "scroll" to "滑动").forEach { (v, label) ->
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = if (settings.readMode == v) MaterialTheme.colorScheme.primaryContainer

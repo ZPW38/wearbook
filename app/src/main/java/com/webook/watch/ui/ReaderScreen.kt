@@ -235,6 +235,15 @@ fun ReaderScreen(
 
     val scope = rememberCoroutineScope()
     val slide = remember { Animatable(0f) }   // 翻页横向滑动动画
+    /* 仿真翻页（readMode == "curl"）：旧页像纸一样从右往左掀起，露出下面一页 */
+    val curlP = remember { Animatable(0f) }
+    var curlFrom by remember { mutableIntStateOf(-1) }
+    var curlTo by remember { mutableIntStateOf(-1) }
+    var curlDir by remember { mutableIntStateOf(0) }   // 1 = 下一页，-1 = 上一页
+    LaunchedEffect(chapterIdx) {
+        curlFrom = -1; curlTo = -1; curlDir = 0
+        runCatching { curlP.snapTo(0f) }
+    }
 
     val density = LocalDensity.current
     val bg = (if (dark) ReaderBackgrounds.dark else ReaderBackgrounds.light)
@@ -486,6 +495,17 @@ fun ReaderScreen(
                 }
                 return
             }
+            if (settings.readMode == "curl" && pageIdx < pages.size - 1) {
+                curlFrom = pageIdx; curlTo = pageIdx + 1; curlDir = 1
+                pageIdx = pageIdx + 1
+                scope.launch {
+                    curlP.snapTo(0f)
+                    curlP.animateTo(1f, tween(360, easing = LinearEasing))
+                    curlFrom = -1; curlTo = -1; curlDir = 0
+                    runCatching { curlP.snapTo(0f) }
+                }
+                return
+            }
             scope.launch { slide.snapTo(wPx); slide.animateTo(0f, tween(220)) }
             if (pageIdx < pages.size - 1) { pageIdx++ }
             else if (chapterIdx < chapters.size - 1) gotoChapter(chapterIdx + 1)
@@ -496,6 +516,17 @@ fun ReaderScreen(
             if (scrollMode) {                       // 滑动模式：往上滚一屏
                 scope.launch {
                     scroller.animateScrollBy(-hPx * 0.92f, tween(SCROLL_TURN_MS, easing = LinearEasing))
+                }
+                return
+            }
+            if (settings.readMode == "curl" && pageIdx > 0) {
+                curlFrom = pageIdx; curlTo = pageIdx - 1; curlDir = -1
+                pageIdx = pageIdx - 1
+                scope.launch {
+                    curlP.snapTo(0f)
+                    curlP.animateTo(1f, tween(360, easing = LinearEasing))
+                    curlFrom = -1; curlTo = -1; curlDir = 0
+                    runCatching { curlP.snapTo(0f) }
                 }
                 return
             }
@@ -555,58 +586,114 @@ fun ReaderScreen(
             )
         }
 
+        // 把一页的内容画到 canvas 上（原 drawWithCache 里的逻辑抽出来，仿真翻页要同时画两页）
+        fun drawPageOn(canvas: android.graphics.Canvas, pageIndex: Int) {
+            val page = pages.getOrNull(pageIndex) ?: return
+            val oneDp = with(density) { 1.dp.toPx() }
+            val twoDp = with(density) { 2.dp.toPx() }
+            val threeDp = with(density) { 3.dp.toPx() }
+            val sixDp = with(density) { 6.dp.toPx() }
+            val sevenDp = with(density) { 7.dp.toPx() }
+            canvas.save()
+            var y = -paint.fontMetrics.ascent
+            for (i in page.start until page.end) {
+                val ln = lines.getOrNull(i) ?: break
+                val ref = ln.img
+                if (ref != null) {   // 插图行：图上边 = 该行行顶
+                    drawInlineImage(
+                        canvas, imgCache[ref.path], ln, imagePaint,
+                        padX, padY + y + paint.fontMetrics.ascent, textW
+                    )
+                    y += ln.height(lineHeightPx)
+                    continue
+                }
+                val x = if (i == page.start && !ln.paraStart) 0f else ln.indent
+                val lastOfPara = (i + 1 >= lines.size) || lines[i + 1].paraStart
+                // 朗读高亮：正在念的这一行铺一层主色 + 左侧一道实色竖条
+                if (i == speakLine && highlightArgb != 0) {
+                    val top = padY + y + paint.fontMetrics.ascent
+                    val bottom = top + lineHeightPx
+                    val bg = android.graphics.Paint().apply { color = highlightArgb }
+                    canvas.drawRoundRect(
+                        padX - sixDp, top - oneDp,
+                        padX + textW + sixDp, bottom + oneDp,
+                        sevenDp, sevenDp, bg
+                    )
+                    val accent = android.graphics.Paint().apply {
+                        color = highlightAccentArgb
+                        isAntiAlias = true
+                    }
+                    canvas.drawRoundRect(
+                        padX - sixDp, top - oneDp,
+                        padX - threeDp, bottom + oneDp,
+                        twoDp, twoDp, accent
+                    )
+                }
+                drawLine(canvas, paint, ln.text, padX + x, padY + y, textW, justify && !lastOfPara)
+                y += lineHeightPx
+            }
+            canvas.restore()
+        }
+
+        // 仿真翻页的「纸边」：一条带弧度的裁剪路径，edge 是折痕所在的 x
+        fun foldPath(edge: Float, p: Float): android.graphics.Path {
+            val curve = wPx * 0.075f * kotlin.math.sin(p * kotlin.math.PI.toFloat())
+            val path = android.graphics.Path()
+            val topX = edge + curve * 0.55f
+            val botX = edge - curve * 0.55f
+            path.moveTo(-2f, -2f)
+            path.lineTo(topX, -2f)
+            path.cubicTo(topX - wPx * 0.10f, hPx * 0.30f, botX + wPx * 0.04f, hPx * 0.68f, botX, hPx + 2f)
+            path.lineTo(-2f, hPx + 2f)
+            path.close()
+            return path
+        }
+
+        // 折痕处的阴影 + 微微的高光，让平面裁剪看起来像纸卷起来
+        fun drawFoldShade(canvas: android.graphics.Canvas, edge: Float) {
+            val sh = android.graphics.Paint()
+            sh.shader = android.graphics.LinearGradient(
+                edge - 90f, 0f, edge + 34f, 0f,
+                intArrayOf(0x00000000, 0x8A000000.toInt(), 0x26FFFFFF, 0x00000000),
+                floatArrayOf(0f, 0.72f, 0.86f, 1f),
+                android.graphics.Shader.TileMode.CLAMP
+            )
+            canvas.drawRect(maxOf(0f, edge - 95f), 0f, minOf(wPx, edge + 36f), hPx, sh)
+        }
+
         val drawModifier = Modifier
             .fillMaxSize()
             .drawWithCache {
                 onDrawBehind {
-                    val page = pages.getOrNull(pageIdx) ?: return@onDrawBehind
                     val canvas = drawContext.canvas.nativeCanvas
-                    canvas.save()
-                    canvas.translate(slide.value, 0f)   // 翻页横向滑动动画
-                    var y = -paint.fontMetrics.ascent
-                    for (i in page.start until page.end) {
-                        val ln = lines.getOrNull(i) ?: break
-                        val ref = ln.img
-                        if (ref != null) {   // 插图行：图上边 = 该行行顶
-                            drawInlineImage(
-                                canvas, imgCache[ref.path], ln, imagePaint,
-                                padX, padY + y + paint.fontMetrics.ascent, textW
-                            )
-                            y += ln.height(lineHeightPx)
-                            continue
-                        }
-                        val x = if (i == page.start && !ln.paraStart) 0f else ln.indent
-                        val lastOfPara = (i + 1 >= lines.size) || lines[i + 1].paraStart
-                        // 朗读高亮：正在念的这一行铺一层主色 + 左侧一道实色竖条
-                        if (i == speakLine && highlightArgb != 0) {
-                            /*
-                             * ⚠️ 上边界的算法错过两次，记住这个：`y` 是**基线**，
-                             * ascent 是负数，所以行顶 = y + ascent。
-                             * 以前写成 `y - ascent`，整块高亮被顶上去约两个 ascent（~38px），
-                             * 看起来就是"高亮框和字没对齐"。
-                             */
-                            val top = padY + y + paint.fontMetrics.ascent
-                            val bottom = top + lineHeightPx
-                            val bg = android.graphics.Paint().apply { color = highlightArgb }
-                            canvas.drawRoundRect(
-                                padX - 6.dp.toPx(), top - 1.dp.toPx(),
-                                padX + textW + 6.dp.toPx(), bottom + 1.dp.toPx(),
-                                7.dp.toPx(), 7.dp.toPx(), bg
-                            )
-                            val accent = android.graphics.Paint().apply {
-                                color = highlightAccentArgb
-                                isAntiAlias = true
-                            }
-                            canvas.drawRoundRect(
-                                padX - 6.dp.toPx(), top - 1.dp.toPx(),
-                                padX - 3.dp.toPx(), bottom + 1.dp.toPx(),
-                                2.dp.toPx(), 2.dp.toPx(), accent
-                            )
-                        }
-                        drawLine(canvas, paint, ln.text, padX + x, padY + y, textW, justify && !lastOfPara)
-                        y += lineHeightPx
+                    val active = curlFrom >= 0 && curlTo >= 0 && curlDir != 0
+                    if (!active) {
+                        canvas.save()
+                        canvas.translate(slide.value, 0f)   // 普通翻页横向滑动动画
+                        drawPageOn(canvas, pageIdx)
+                        canvas.restore()
+                        return@onDrawBehind
                     }
-                    canvas.restore()
+                    val p = curlP.value.coerceIn(0f, 1f)
+                    if (curlDir > 0) {
+                        // 下一页：底层是新页，旧页从右往左掀起
+                        drawPageOn(canvas, curlTo)
+                        val edge = wPx * (1f - p * 0.98f)
+                        canvas.save()
+                        canvas.clipPath(foldPath(edge, p))
+                        drawPageOn(canvas, curlFrom)
+                        canvas.restore()
+                        drawFoldShade(canvas, edge)
+                    } else {
+                        // 上一页：底层是旧页，上一页从左边翻回来盖住它
+                        drawPageOn(canvas, curlFrom)
+                        val edge = wPx * p * 0.98f
+                        canvas.save()
+                        canvas.clipPath(foldPath(edge, p))
+                        drawPageOn(canvas, curlTo)
+                        canvas.restore()
+                        drawFoldShade(canvas, edge)
+                    }
                 }
             }
             .pointerInput(Unit) {
