@@ -849,7 +849,7 @@ body{margin:0}
     <div class="log-list">
 
       <div class="log-item">
-        <div class="log-ver">v2.0.3 <span>密钥自动续期 / 每组 25 章 / 设置滑块</span></div>
+        <div class="log-ver">v2.0.3 <span>密钥自动续期 / 每组 25 章 / 发现页签 / 仿真翻页</span></div>
         <div class="log-body">
           <p><b>「设备被永久风控」其实是密钥过期</b>：正文全返回 <code>crypt_status=2 + Invalid</code> 时，实测换 3 个全新设备、换版本号、换书都没用，而<b>用同一个 device_id 重新 registerkey 换把 secret_key 立刻恢复</b>。现在检测到整组 Invalid 会自动刷新密钥、等 1.5 秒后重试该组，不用清数据、也不用换设备。</p>
           <p><b>每组从 20 章提到 25 章</b>：实测 20 / 25 / 30 都能满员，35 只回 30；取 25 比上限留余量、比 20 少 20% 请求。设置页新增「每组下载章数」滑块，可在 <b>20 / 25 / 30</b> 之间调（默认 25），下载、在线更新、续传都生效。</p>
