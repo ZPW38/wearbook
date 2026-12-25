@@ -753,6 +753,13 @@ fun ReaderScreen(
 
         // 把一页的内容画到 canvas 上（原 drawWithCache 里的逻辑抽出来，仿真翻页要同时画两页）
         fun drawPageOn(canvas: android.graphics.Canvas, pageIndex: Int) {
+            // 先铺这页的不透明背景：仿真翻页时旧页会叠在新页上（带裁剪），
+            // 不盖底色的话新页的字会从旧页的字缝里透出来，看起来就是两层字重叠。
+            val pageBg = android.graphics.Paint().apply {
+                color = bg.bg.toInt()
+                style = android.graphics.Paint.Style.FILL
+            }
+            canvas.drawRect(0f, 0f, wPx, hPx, pageBg)
             if (verticalApplied) { drawVerticalPage(canvas, pageIndex); return }
             val page = pages.getOrNull(pageIndex) ?: return
             val oneDp = with(density) { 1.dp.toPx() }

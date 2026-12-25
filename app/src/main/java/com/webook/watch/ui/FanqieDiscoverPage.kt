@@ -1,6 +1,13 @@
 package com.webook.watch.ui
 
 import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -98,15 +105,24 @@ fun FanqieDiscoverPage(
 
     Box(modifier.fillMaxSize()) {
         val route = state.route
-        if (route == null) {
-            DiscoverHome(state = state, onPick = onPick)
-        } else {
-            DiscoverResults(
-                state = state,
-                query = route,
-                onPick = onPick,
-                onSearchInSearchTab = onSearchInSearchTab
-            )
+        AnimatedContent(
+            targetState = route,
+            transitionSpec = {
+                (fadeIn(tween(220)) + slideInHorizontally(tween(240)) { it / 7 }) togetherWith
+                    (fadeOut(tween(160)) + slideOutHorizontally(tween(200)) { -it / 10 })
+            },
+            label = "discoverRoute"
+        ) { r ->
+            if (r == null) {
+                DiscoverHome(state = state, onPick = onPick)
+            } else {
+                DiscoverResults(
+                    state = state,
+                    query = r,
+                    onPick = onPick,
+                    onSearchInSearchTab = onSearchInSearchTab
+                )
+            }
         }
     }
 }

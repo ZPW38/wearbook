@@ -3,6 +3,11 @@ package com.webook.watch.ui
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -355,7 +360,11 @@ fun LibraryScreen(
         }
 
         // 整理与外观浮层：盖在整个书架之上；点遮罩 / 关闭按钮 / 返回键退出
-        if (showOrganizer) {
+        AnimatedVisibility(
+            visible = showOrganizer,
+            enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.92f, animationSpec = tween(220)),
+            exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.94f, animationSpec = tween(180))
+        ) {
             ShelfOrganizerSheet(
                 palette = palette,
                 currentTheme = themeId,
