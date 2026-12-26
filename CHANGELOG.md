@@ -8,7 +8,19 @@
 
 ---
 
-## v2.1.0（未发布 · 验收中）
+## v2.1.1
+
+> 2026-12-26 · 验收发布版。两天更新汇总（2.0.2 → 2.1.1），附带 60 秒更新视频；单测 183 项、lint、TTS+Lite release 构建全绿；已安装到真机 NOH-AN00（Android 12）通过手机 ADB 实机验证设置页等界面。
+
+### 本版新增 / 修复
+- **TTS 自动翻页修复**：逐句朗读循环结束后，最后一句的 `onDone` 已被用来唤醒循环，原逻辑不会再触发翻页；现在循环结束主动 `goNext()`（插图页/无句子页也直接翻）。兜底超时改按当前语速换算，慢速不再半句就翻页、快速不再拖太久。
+- **自带 TTS 语速独立调节**：设置页「朗读速度」下方新增「内置朗读语速」（0.5–2.0 倍，默认 1.0×，eSpeak wpm = 175×该值）；`Settings.builtinSpeechRate`（`builtin_rate`）独立于系统/第三方 TTS 的 `speechRate`；`Speaker.builtinRate` 在初始化、`rebuild()`、`speak()` 中生效，MainActivity/ReaderScreen 监听设置实时更新。
+- **仿真翻页再优化**：旧页先铺不透明阅读背景（修字重叠/重影）；新增被掀起纸页的「纸背翻页带」`drawFoldFlap`（随进度 0→最大→0 呼吸的纸背、受光渐变、卷边高光 + 折痕阴影），左手 LTR / 右手 RTL 镜像；跟手拖动能更明显看到立体卷页。
+- **看图为 Material 3 Expressive**：查看器改用主题色 token（`surfaceContainerLowest/High`、`primaryContainer`、`secondaryContainer`、`errorContainer`）；顶部页码条、底部工具条大圆角胶囊 + tonal/shadow elevation；独立胶囊按钮（返回 secondaryContainer，放大/缩小放大态平滑过渡 primaryContainer）；图片缩放 `animateFloatAsState + spring(DampingRatioMediumBouncy)` 带轻微回弹；提示条 `fadeIn+scaleIn`、加载/失败态用主题色与圆角错误卡。
+- 其余为 v2.1.0 内容：密钥自动续期、每组 20/25/30 章、发现页（榜单/热搜/12 分类/排序筛选/换一批/加载更多/封面）、书源自检+备用正文接口+缓存清理、书架批量在线更新（只补新章）+新章提醒、下载预估、强制重下整本、书架 4 套主题/真封面/筛选排序/隐藏已读/列表网格、手指跟手仿真翻页、护眼色温、字体导入、左右手/点击区域/基础竖排、点插图进查看器修复。
+- **更新视频**：`wearbook-2.0.2-to-2.1.1-update-60s.mp4`（1920×1080，60s，10 个镜头：密钥续期 / 每组 25 章 / 发现页 / 阅读 / 阅读细节 / 书源自检 / 在线更新 / 书架 / 2.1.1 看图为 M3 Expressive；女声旁白 + 字幕）。遗留在 Release 附件及本地 Documents/WearBook-2.1.1。
+
+## v2.1.0（并入 v2.1.1）
 
 > 2026-12-25 · 智能体团队协作大版本。在 v2.0.3 基础上完成 1/2/3/4/5/6/11/16 共 8 项；12（反馈/日志导出）按用户决定不做。单测 183 项、lint、TTS+Lite release 构建全绿。
 

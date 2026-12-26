@@ -627,7 +627,7 @@ body{margin:0}
         <a class="btn btn-ghost" href="https://github.com/ZPW38/wearbook">查看源码</a>
       </div>
       <p class="meta">
-        最新 <code>v2.0.3</code> · 约 4 MB（含朗读引擎）· Android 7.0+ · GPL-3.0 · 离线运行，不收集任何数据
+        最新 <code>v2.1.1</code> · 约 4 MB（含朗读引擎）· Android 7.0+ · GPL-3.0 · 离线运行，不收集任何数据
        </p>
         <div class="dl-card ripple">
           <div class="dl-row">
@@ -658,7 +658,7 @@ body{margin:0}
     <div class="stat"><b>4 MB</b><span>安装包（含朗读）</span></div>
     <div class="stat"><b>5</b><span>支持格式</span></div>
     <div class="stat"><b>0</b><span>上传的隐私</span></div>
-    <div class="stat"><b>172</b><span>单元测试</span></div>
+    <div class="stat"><b>183</b><span>单元测试</span></div>
   </div>
 
   <!-- 特点 -->
@@ -741,7 +741,7 @@ body{margin:0}
       <div class="step">
         <div>
           <b>选哪个包</b>
-          <p><code>wearbook-2.0.3-tts.apk</code>（约 4 MB）内置朗读，推荐；<code>wearbook-2.0.3-lite.apk</code>（约 1.25 MB）不带引擎。两个包签名相同，可直接互相覆盖。</p>
+          <p><code>wearbook-2.1.1-tts.apk</code>（约 4 MB）内置朗读，推荐；<code>wearbook-2.1.1-lite.apk</code>（约 1.25 MB）不带引擎。两个包签名相同，可直接互相覆盖。</p>
         </div>
       </div>
       <div class="step">
@@ -759,7 +759,7 @@ body{margin:0}
       <div class="step">
         <div>
           <b>其他安卓手表 / 手机</b>
-          <p><code>adb install -r wearbook-2.0.3-tts.apk</code></p>
+          <p><code>adb install -r wearbook-2.1.1-tts.apk</code></p>
         </div>
       </div>
       <div class="step">
@@ -850,7 +850,13 @@ body{margin:0}
 
             </div>
 
-      <div class="log-item">
+            <div class="promo-card" style="margin:24px 0;padding:18px 22px;border-radius:18px;background:rgba(0,137,123,.12);border:1px solid rgba(0,137,123,.35)">
+        <div style="font-size:.78rem;letter-spacing:.14em;color:#00897b;margin-bottom:6px">UPDATE VIDEO · 60s</div>
+        <b style="font-size:1.05rem">两天的更新，一次讲清：2.0.2 → 2.1.1</b>
+        <p style="margin:8px 0 10px;opacity:.8">10 个镜头：密钥续期 / 每组 25 章 / 发现页 / 阅读 / 阅读细节 / 书源自检 / 在线更新 / 书架 / 2.1.1 看图 M3 Expressive。</p>
+        <a href="https://github.com/ZPW38/wearbook/releases/download/v2.1.1/wearbook-2.0.2-to-2.1.1-update-60s.mp4" style="display:inline-block;padding:8px 18px;border-radius:999px;background:#00897b;color:#fff;text-decoration:none;font-weight:600">▶ 下载 60s 更新视频（约 12 MB）</a>
+      </div>
+<div class="log-item">
         <div class="log-ver">v2.0.3 <span>密钥自动续期 / 每组 25 章 / 发现页签 / 仿真翻页</span></div>
         <div class="log-body">
           <p><b>「设备被永久风控」其实是密钥过期</b>：正文全返回 <code>crypt_status=2 + Invalid</code> 时，实测换 3 个全新设备、换版本号、换书都没用，而<b>用同一个 device_id 重新 registerkey 换把 secret_key 立刻恢复</b>。现在检测到整组 Invalid 会自动刷新密钥、等 1.5 秒后重试该组，不用清数据、也不用换设备。</p>

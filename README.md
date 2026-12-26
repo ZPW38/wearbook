@@ -28,8 +28,8 @@
 
 | 包 | 体积 | 朗读 |
 |---|---|---|
-| `wearbook-2.0.3-tts.apk` | 约 4 MB | 内置离线引擎，手表没装 TTS 也能听 |
-| `wearbook-2.0.3-lite.apk` | 约 1.25 MB | 走系统 TTS，体积最小 |
+| `wearbook-2.1.1-tts.apk` | 约 4 MB | 内置离线引擎，手表没装 TTS 也能听 |
+| `wearbook-2.1.1-lite.apk` | 约 1.25 MB | 走系统 TTS，体积最小 |
 
 > 附 60 秒横屏宣传片：[wearbook-2.0.2-promo.mp4](https://github.com/ZPW38/wearbook/releases/download/v2.0.2/wearbook-2.0.2-promo.mp4)（1920×1080，约 20 MB）。
 
@@ -51,7 +51,7 @@ v1.9.2 起改用**正式签名证书**（此前是 Android SDK 的调试证书�
 ### 其他安卓手表 / 手机
 
 ```bash
-adb install -r wearbook-2.0.3-tts.apk
+adb install -r wearbook-2.1.1-tts.apk
 ```
 
 ---
@@ -203,3 +203,10 @@ gradle lintRelease           # 静态检查
 ---
 
 <sub>历史版本的修复记录见 [CHANGELOG.md](CHANGELOG.md) · 官网源码在 [docs/](docs/)</sub>
+
+
+## 更新视频（2.0.2 → 2.1.1，60 秒）
+
+[![腕上书 60 秒更新视频](docs/video-cover.jpg)](https://github.com/ZPW38/wearbook/releases/download/v2.1.1/wearbook-2.0.2-to-2.1.1-update-60s.mp4)
+
+直接下载：[wearbook-2.0.2-to-2.1.1-update-60s.mp4](https://github.com/ZPW38/wearbook/releases/download/v2.1.1/wearbook-2.0.2-to-2.1.1-update-60s.mp4) · 2.1.1 还修了 TTS 自动翻页、内置朗读语速独立调节、仿真翻页纸背折痕与看图 Material 3 Expressive 样式。
