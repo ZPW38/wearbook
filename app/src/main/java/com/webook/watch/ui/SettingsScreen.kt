@@ -70,6 +70,7 @@ fun SettingsScreen(
     var lh by remember { mutableStateOf(settings.lineSpacing) }
     var auto by remember { mutableStateOf(settings.autoSeconds.toFloat()) }
     var rate by remember { mutableStateOf(settings.speechRate) }
+    var builtinRate by remember { mutableStateOf(settings.builtinSpeechRate) }
     var theme by remember { mutableStateOf(settings.theme) }
     var round by remember { mutableStateOf(settings.roundScreen) }
     var edge by remember { mutableStateOf(settings.blockEdgeSwipe) }
@@ -143,6 +144,15 @@ fun SettingsScreen(
             SliderRow("朗读速度", rate, 0.5f, 1.5f, 0.05f, { v -> String.format(java.util.Locale.ROOT, "%.2f 倍", v) }) {
                 rate = it; settings.speechRate = it; onChange()
             }
+            SliderRow("内置朗读语速", builtinRate, 0.5f, 2.0f, 0.05f, { v -> String.format(java.util.Locale.ROOT, "%.2f 倍", v) }) {
+                builtinRate = it; settings.builtinSpeechRate = it; onChange()
+            }
+            Text(
+                "自带 eSpeak 引擎的独立语速（0.5–2.0 倍）；系统/第三方 TTS 语速用上面的「朗读速度」。",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 6.dp)
+            )
             // 在线搜书的每组章数：20 / 25 / 30 三档；改动只影响之后开始的下载。
             SliderRow(
                 "每组下载章数", settings.fanqieBatchSize.toFloat(), 20f, 30f, 5f,

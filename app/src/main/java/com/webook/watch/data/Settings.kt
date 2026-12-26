@@ -78,6 +78,18 @@ class Settings(ctx: Context) {
         set(v) = sp.edit().putFloat("rate", v).apply()
 
     /**
+     * 内置 eSpeak 朗读语速（0.5×～2.0×，默认 1.0×）。
+     * 和系统/第三方 TTS 的 [speechRate] 分开：两套引擎的语速刻度不一样，
+     * 用户往往给内置引擎单独调一个顺耳的语速。映射到 eSpeak wpm = 175 × 该值。
+     */
+    var builtinSpeechRate: Float
+        get() = sp.getFloat("builtin_rate", 1.0f).coerceIn(0.5f, 2.0f)
+        set(v) {
+            sp.edit().putFloat("builtin_rate", v.coerceIn(0.5f, 2.0f)).apply()
+            rev++
+        }
+
+    /**
      * 在线搜书「每组章数」：一次 batch_full 请求向番茄要多少章 / 一个落盘组多大。
      *
      * 只允许 20 / 25 / 30 三档（设置里是滑块）。实测（2026-12-25，2.6 秒间隔）：

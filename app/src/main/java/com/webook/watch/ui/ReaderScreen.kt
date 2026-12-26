@@ -34,11 +34,17 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -842,6 +848,60 @@ fun ReaderScreen(
             canvas.drawRect(l, 0f, r, hPx, sh)
         }
 
+        // 被掀起那半页的「背面」：折痕左侧的一条弧形翻页带（右手模式镜像到右侧）。
+        // 之前只有裁剪 + 一条阴影，看起来像两张纸硬叠在一起；补上纸背、卷边高光和渐变，
+        // 才有仿真翻页的立体感。宽度随进度 0→最大→0 呼吸，像纸角被掀起再落下。
+        fun drawFoldFlap(canvas: android.graphics.Canvas, edge: Float, p: Float, mirror: Boolean) {
+            val flap = wPx * 0.17f * kotlin.math.sin(p * kotlin.math.PI.toFloat())
+            if (flap <= 1f) return
+            val curve = wPx * 0.075f * kotlin.math.sin(p * kotlin.math.PI.toFloat())
+            val topX = edge + curve * 0.55f
+            val botX = edge - curve * 0.55f
+            val top2 = topX - flap * 0.78f
+            val bot2 = botX - flap * 0.92f
+            val path = android.graphics.Path()
+            path.moveTo(topX, -2f)
+            path.cubicTo(topX - wPx * 0.10f, hPx * 0.30f, botX + wPx * 0.04f, hPx * 0.68f, botX, hPx + 2f)
+            path.lineTo(bot2, hPx + 2f)
+            path.cubicTo(bot2 + wPx * 0.02f, hPx * 0.66f, top2 - wPx * 0.03f, hPx * 0.30f, top2, -2f)
+            path.close()
+            if (mirror) {
+                path.transform(android.graphics.Matrix().apply { setScale(-1f, 1f, wPx, 0f) })
+            }
+            canvas.save()
+            canvas.clipPath(path)
+            // 先铺不透明纸色（就是阅读背景色），把底下旧页的字完全盖住
+            val paper = android.graphics.Paint().apply {
+                color = bg.bg.toInt()
+                style = android.graphics.Paint.Style.FILL
+            }
+            canvas.drawRect(0f, 0f, wPx, hPx, paper)
+            // 纸背的受光：外沿微亮 → 中间发白 → 靠近折痕处压暗
+            val x0 = if (mirror) wPx - (edge + 12f) else edge - flap * 1.25f
+            val x1 = if (mirror) wPx - (edge - flap * 1.25f) else edge + 12f
+            val shade = android.graphics.Paint()
+            shade.shader = android.graphics.LinearGradient(
+                x0, 0f, x1, 0f,
+                intArrayOf(0x14FFFFFF, 0x52FFFFFF, 0x2EFFFFFF, 0xB3000000.toInt()),
+                floatArrayOf(0f, 0.42f, 0.78f, 1f),
+                android.graphics.Shader.TileMode.CLAMP
+            )
+            canvas.drawRect(0f, 0f, wPx, hPx, shade)
+            // 卷边：一条细高光沿着折痕走，强调纸张厚度
+            val edgePaint = android.graphics.Paint().apply {
+                isAntiAlias = true
+                style = android.graphics.Paint.Style.STROKE
+                strokeWidth = 1.6f * density.density
+                color = 0x3DFFFFFF
+            }
+            val edgePath = android.graphics.Path()
+            edgePath.moveTo(topX, -2f)
+            edgePath.cubicTo(topX - wPx * 0.10f, hPx * 0.30f, botX + wPx * 0.04f, hPx * 0.68f, botX, hPx + 2f)
+            if (mirror) edgePath.transform(android.graphics.Matrix().apply { setScale(-1f, 1f, wPx, 0f) })
+            canvas.drawPath(edgePath, edgePaint)
+            canvas.restore()
+        }
+
         val drawModifier = Modifier
             .fillMaxSize()
             .drawWithCache {
@@ -866,6 +926,7 @@ fun ReaderScreen(
                         canvas.clipPath(foldPath(edge, p, mirror))
                         drawPageOn(canvas, curlFrom)
                         canvas.restore()
+                        drawFoldFlap(canvas, edge, p, mirror)
                         drawFoldShade(canvas, edge, mirror)
                     } else {
                         // 上一页：底层是当前页，上一页从左边翻回来盖住它（右手模式左右镜像）
@@ -875,6 +936,7 @@ fun ReaderScreen(
                         canvas.clipPath(foldPath(edge, p, mirror))
                         drawPageOn(canvas, curlTo)
                         canvas.restore()
+                        drawFoldFlap(canvas, edge, p, mirror)
                         drawFoldShade(canvas, edge, mirror)
                     }
                 }
@@ -1237,10 +1299,11 @@ fun ReaderScreen(
             onDispose { speaker.onDone = null; speaker.stop() }
         }
         // 设置里换了引擎/包名：同步给 Speaker，它会自己重建（旧回调按代际号作废）
-        LaunchedEffect(settings.ttsEngine, settings.ttsPackage, settings.speechRate) {
+        LaunchedEffect(settings.ttsEngine, settings.ttsPackage, settings.speechRate, settings.builtinSpeechRate) {
             speaker.enginePackage = settings.ttsPackage
             speaker.engineMode = settings.ttsEngine
             speaker.rate = settings.speechRate
+            speaker.builtinRate = settings.builtinSpeechRate
         }
         LaunchedEffect(speaking, chapterIdx, pageIdx, pages.size) {
             if (!speaking) {
@@ -1264,7 +1327,11 @@ fun ReaderScreen(
              */
             val page = pages.getOrNull(pageIdx) ?: return@LaunchedEffect
             val pageLines = (page.start until page.end).mapNotNull { lines.getOrNull(it) }
-            if (pageLines.isEmpty()) return@LaunchedEffect
+            if (pageLines.isEmpty()) {
+                // 整页都是插图时没有可念的句子：直接翻到下一页，别停在图页不动
+                if (speaking) goNext()
+                return@LaunchedEffect
+            }
 
             /*
              * 切句：先按标点切，**切完再按行拆**。
@@ -1308,7 +1375,10 @@ fun ReaderScreen(
                 if (t.isNotEmpty() && t.last() in "。！？…；」』") flushAsLines()
             }
             flushAsLines()
-            if (sentences.isEmpty()) return@LaunchedEffect
+            if (sentences.isEmpty()) {
+                if (speaking) goNext()
+                return@LaunchedEffect
+            }
 
             // 兜底定时器挂在 LaunchedEffect 的 scope 上：朗读一关，effect 取消，
             // 所有没跑完的兜底 delay 一起被取消，不会一句一个协程地泄漏。
@@ -1330,7 +1400,11 @@ fun ReaderScreen(
                     speaker.speak(sentence)
                     if (!done) {
                         fallback[0] = speakScope.launch {
-                            delay((sentence.length * 190L).coerceIn(1200L, 12000L))
+                            // 兜底超时跟着语速走：0.5× 时给两倍时间，2× 时提前，避免慢速时刚念一半就翻页
+                            val eff = if (settings.ttsEngine == "system") settings.speechRate
+                                      else settings.builtinSpeechRate
+                            val perChar = (190L / eff.coerceIn(0.5f, 2f)).toLong()
+                            delay((sentence.length * perChar).coerceIn(1200L, 30000L))
                             if (cont.isActive) cont.resumeWith(Result.success(Unit))
                         }
                     }
@@ -1338,6 +1412,9 @@ fun ReaderScreen(
             }
             speakLine = -1
             speaker.onDone = { if (speaking) goNext() }
+            // 最后一句的 onDone 已经被上面用来唤醒循环了，这里必须主动翻到下一页；
+            // 否则朗读念完本页后就停在那页，不会自动翻页。
+            if (speaking) goNext()
         }
 
         /**
@@ -2514,6 +2591,22 @@ private fun ImageZoomView(
     /** 新图淡入一下，切换才有「翻过去」的连贯感，而不是硬切 */
     val reveal = remember { Animatable(1f) }
     val swipePx = with(LocalDensity.current) { 36.dp.toPx() }
+    val cs = MaterialTheme.colorScheme
+    // Material 3 Expressive：放大/缩小用带一点回弹的弹簧过渡，而不是硬跳变
+    val zoomAnim by animateFloatAsState(
+        targetValue = scale,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
+        label = "imageZoom"
+    )
+    val zoomed = scale > 1.001f
+    val zoomContainer by animateColorAsState(
+        targetValue = if (zoomed) cs.primaryContainer else cs.surfaceContainerHighest,
+        animationSpec = tween(220), label = "zoomContainer"
+    )
+    val zoomContent by animateColorAsState(
+        targetValue = if (zoomed) cs.onPrimaryContainer else cs.onSurfaceVariant,
+        animationSpec = tween(220), label = "zoomContent"
+    )
 
     fun goTo(target: Int) {
         if (target !in 0 until total || target == index) {
@@ -2557,7 +2650,7 @@ private fun ImageZoomView(
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.95f))
+            .background(cs.surfaceContainerLowest)
     ) {
         // shown 可能还是上一张（新图正在解码），这样切换过程中画面不会空白；
         // 这张图确实坏了（failed）就不再顶着上一张骗人，直接进下面的「插图不可用」
@@ -2597,8 +2690,8 @@ private fun ImageZoomView(
                 val iw = img.width.toFloat()
                 val ih = img.height.toFloat()
                 if (iw <= 0f || ih <= 0f) return@Canvas
-                // 撑满屏幕宽度 = 1f；再乘 scale 即为用户手动放大的倍率
-                val k = (size.width / iw) * scale
+                // 撑满屏幕宽度 = 1f；再乘 scale（带弹簧动画）即为用户手动放大的倍率
+                val k = (size.width / iw) * zoomAnim
                 val dw = iw * k
                 val dh = ih * k
                 // 平移量夹在「图刚好铺满屏幕」的范围内：小图拖不出屏幕，大图也拖不出空白边
@@ -2617,25 +2710,45 @@ private fun ImageZoomView(
             }
             AnimatedVisibility(
                 visible = showHint,
-                enter = fadeIn(),
+                enter = fadeIn() + scaleIn(initialScale = 0.86f, animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy)),
                 exit = fadeOut(),
-                modifier = Modifier.align(Alignment.BottomCenter)
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 92.dp)
             ) {
-                Text(
-                    if (total > 1) "拖动看细节 · 左右滑动换图" else "单指拖动可查看细节",
-                    color = Color.White.copy(alpha = 0.8f),
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(bottom = 84.dp)
-                )
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = cs.surfaceContainerHighest.copy(alpha = 0.94f),
+                    contentColor = cs.onSurfaceVariant,
+                    tonalElevation = 4.dp
+                ) {
+                    Text(
+                        if (total > 1) "拖动看细节 · 左右滑动换图" else "单指拖动可查看细节",
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                    )
+                }
             }
         } else if (failed) {
-            Text(
-                "插图不可用\n原文件可能已被移动或删除",
-                color = Color.White.copy(alpha = 0.75f),
-                style = MaterialTheme.typography.bodySmall,
-                textAlign = TextAlign.Center,
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = cs.errorContainer,
+                contentColor = cs.onErrorContainer,
+                tonalElevation = 6.dp,
                 modifier = Modifier.align(Alignment.Center).padding(24.dp)
-            )
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)
+                ) {
+                    Text("插图不可用", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "原文件可能已被移动或删除\n点一下返回",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cs.onErrorContainer.copy(alpha = 0.78f),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+            }
             Box(Modifier.fillMaxSize().pointerInput(ref.path) { detectTapGestures { onClose() } })
         } else {
             // 第一次打开、图还没解码出来：给个转圈，别让用户对着黑屏猜。
@@ -2645,9 +2758,10 @@ private fun ImageZoomView(
                 Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }
             ) {
                 CircularProgressIndicator(
-                    color = Color.White.copy(alpha = 0.7f),
-                    strokeWidth = 2.dp,
-                    modifier = Modifier.align(Alignment.Center).size(22.dp)
+                    color = cs.primary,
+                    trackColor = cs.surfaceContainerHighest,
+                    strokeWidth = 3.dp,
+                    modifier = Modifier.align(Alignment.Center).size(28.dp)
                 )
             }
         }
@@ -2655,12 +2769,13 @@ private fun ImageZoomView(
         // 切图时新图还在解码：上一张继续显示，右下角补一个小转圈，表示"下一张马上到"
         if (loading && shown != null && shownPath != ref.path) {
             CircularProgressIndicator(
-                color = Color.White.copy(alpha = 0.75f),
+                color = cs.primary,
+                trackColor = cs.surfaceContainerHighest,
                 strokeWidth = 2.dp,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 18.dp, bottom = 92.dp)
-                    .size(18.dp)
+                    .padding(end = 18.dp, bottom = 96.dp)
+                    .size(20.dp)
             )
         }
 
@@ -2677,16 +2792,19 @@ private fun ImageZoomView(
             // ⚠️ 0.45 太淡：实测在浅色整页插图（那种白底人物图）上，
             // 白字计数几乎看不见。提高到 0.72 —— 仍能透出一点底图，但文字始终清晰。
             Surface(
-                color = Color.Black.copy(alpha = 0.72f),
-                shape = RoundedCornerShape(24.dp),
+                color = cs.surfaceContainerHigh.copy(alpha = 0.94f),
+                contentColor = cs.onSurface,
+                shape = RoundedCornerShape(50),
+                tonalElevation = 6.dp,
+                shadowElevation = 6.dp,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 18.dp)
-                    .height(46.dp)
+                    .padding(top = 16.dp)
+                    .height(48.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 2.dp)
+                    modifier = Modifier.padding(horizontal = 4.dp)
                 ) {
                     GalleryArrow(
                         icon = R.drawable.ic_chevron_left,
@@ -2696,10 +2814,10 @@ private fun ImageZoomView(
                     )
                     Text(
                         "${index + 1} / $total",
-                        color = Color.White.copy(alpha = 0.95f),
+                        color = cs.onSurface,
                         // 等宽数字（tnum）：1→9 换到 10、99 换到 100 时整条不会左右抖动
-                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                        modifier = Modifier.padding(horizontal = 2.dp)
+                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                        modifier = Modifier.padding(horizontal = 4.dp)
                     )
                     GalleryArrow(
                         icon = R.drawable.ic_chevron_right,
@@ -2722,44 +2840,40 @@ private fun ImageZoomView(
          * 放大/缩小和返回放一起，单手拇指一横扫就够到，不用够角。
          */
         Surface(
-            color = Color.Black.copy(alpha = 0.72f),
-            shape = RoundedCornerShape(24.dp),
+            color = cs.surfaceContainerHigh.copy(alpha = 0.96f),
+            contentColor = cs.onSurface,
+            shape = RoundedCornerShape(50),
+            tonalElevation = 8.dp,
+            shadowElevation = 10.dp,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 24.dp)
-                // 44dp 装不下「18dp 图标 + 11sp 文字」，文字会被压出圆角之外；
-                // 实测截图里"返回/放大/缩小"是溢出到图片上的。50dp 刚好留出呼吸空间。
-                .height(50.dp)
+                .padding(bottom = 20.dp)
+                .height(54.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 4.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(horizontal = 5.dp)
             ) {
                 ZoomBarButton(
                     icon = R.drawable.ic_arrow_back,
                     label = "返回",
+                    containerColor = cs.secondaryContainer,
+                    contentColor = cs.onSecondaryContainer,
                     onClick = onClose
-                )
-                Box(
-                    Modifier
-                        .width(1.dp)
-                        .height(24.dp)
-                        .background(Color.White.copy(alpha = 0.25f))
                 )
                 ZoomBarButton(
                     icon = R.drawable.ic_add,
                     label = "放大",
+                    containerColor = zoomContainer,
+                    contentColor = zoomContent,
                     onClick = { scale = (scale * 1.4f).coerceAtMost(3f) }
-                )
-                Box(
-                    Modifier
-                        .width(1.dp)
-                        .height(24.dp)
-                        .background(Color.White.copy(alpha = 0.25f))
                 )
                 ZoomBarButton(
                     icon = R.drawable.ic_remove,
                     label = "缩小",
+                    containerColor = zoomContainer,
+                    contentColor = zoomContent,
                     onClick = {
                         scale = (scale / 1.4f).coerceAtLeast(1f)
                         if (scale <= 1.001f) offset = Offset.Zero
@@ -2784,19 +2898,21 @@ private fun GalleryArrow(
     enabled: Boolean,
     onClick: () -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     Surface(
         onClick = onClick,
         enabled = enabled,
-        color = Color.Transparent,
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.size(44.dp)
+        color = if (enabled) cs.primaryContainer else Color.Transparent,
+        contentColor = if (enabled) cs.onPrimaryContainer else cs.onSurface.copy(alpha = 0.32f),
+        shape = RoundedCornerShape(50),
+        modifier = Modifier.size(40.dp)
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Icon(
                 painter = painterResource(icon),
                 contentDescription = desc,
-                tint = Color.White.copy(alpha = if (enabled) 0.95f else 0.25f),
-                modifier = Modifier.size(20.dp)
+                tint = if (enabled) cs.onPrimaryContainer else cs.onSurface.copy(alpha = 0.32f),
+                modifier = Modifier.size(22.dp)
             )
         }
     }
@@ -2809,29 +2925,32 @@ private fun GalleryArrow(
 private fun ZoomBarButton(
     @DrawableRes icon: Int,
     label: String,
+    containerColor: Color,
+    contentColor: Color,
     onClick: () -> Unit
 ) {
     Surface(
         onClick = onClick,
-        color = Color.Transparent,
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.height(50.dp)
+        color = containerColor,
+        contentColor = contentColor,
+        shape = RoundedCornerShape(50),
+        modifier = Modifier.height(44.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 10.dp)
+            modifier = Modifier.padding(horizontal = 11.dp)
         ) {
             Icon(
                 painter = painterResource(icon),
                 contentDescription = null,
-                tint = Color.White.copy(alpha = 0.95f),
-                modifier = Modifier.size(18.dp)
+                tint = contentColor,
+                modifier = Modifier.size(19.dp)
             )
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(5.dp))
             Text(
                 label,
-                color = Color.White.copy(alpha = 0.95f),
+                color = contentColor,
                 style = MaterialTheme.typography.labelMedium
             )
         }

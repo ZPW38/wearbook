@@ -431,6 +431,7 @@ class MainActivity : ComponentActivity() {
         speaker.engineMode = settings.ttsEngine
         speaker.enginePackage = settings.ttsPackage
         speaker.rate = settings.speechRate
+        speaker.builtinRate = settings.builtinSpeechRate
         // 首次启动：先进引导页认屏幕，选完才进书架
         if (!settings.firstRunDone) screen = "firstrun"
         // 调试用：adb shell am start --es screen import 可直接跳到指定页面。
@@ -840,7 +841,7 @@ class MainActivity : ComponentActivity() {
 
                             "settings" -> SettingsScreen(
                                 settings = settings,
-                                onChange = { mutate { }; speaker.rate = settings.speechRate; applySystemSettings() },
+                                onChange = { mutate { }; speaker.rate = settings.speechRate; speaker.builtinRate = settings.builtinSpeechRate; applySystemSettings() },
                                 onBack = { screen = "library"; refresh() },
                                 onPickDir = { openDirPicker() },
                                 onOpenSystemSettings = {

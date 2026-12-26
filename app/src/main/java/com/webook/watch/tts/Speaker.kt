@@ -43,7 +43,14 @@ class Speaker(context: Context) : TextToSpeech.OnInitListener {
         set(value) {
             field = value
             system?.setSpeechRate(value)
-            builtin?.setRate((175 * value).toInt().coerceIn(80, 449))
+            builtin?.setRate((175 * builtinRate).toInt().coerceIn(80, 449))
+        }
+
+    /** 内置 eSpeak 的独立语速（0.5×～2.0×，默认 1.0× = 175 wpm）。 */
+    var builtinRate: Float = 1.0f
+        set(value) {
+            field = value.coerceIn(0.5f, 2.0f)
+            builtin?.setRate((175 * field).toInt().coerceIn(80, 449))
         }
 
     /** 引擎偏好：auto / builtin / system */
@@ -111,7 +118,7 @@ class Speaker(context: Context) : TextToSpeech.OnInitListener {
                     return@thread
                 }
                 if (engine != null) {
-                    engine.setRate((175 * rate).toInt().coerceIn(80, 449))
+                    engine.setRate((175 * builtinRate).toInt().coerceIn(80, 449))
                     builtin = engine
                     builtinReady = true
                     Log.i(TAG, "builtin engine ready")
@@ -194,7 +201,7 @@ class Speaker(context: Context) : TextToSpeech.OnInitListener {
         val b = builtin
         if (builtinReady && b != null && engineMode != "system") {
             b.setVoice(BuiltinTts.voiceFor(text))
-            b.setRate((175 * rate).toInt().coerceIn(80, 449))
+            b.setRate((175 * builtinRate).toInt().coerceIn(80, 449))
             b.speak(text)
             return
         }
