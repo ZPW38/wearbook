@@ -644,6 +644,7 @@ body{margin:0}
            <span class="dl-code-value">3luk</span>
            <span class="dl-copy"><svg viewBox="0 0 24 24"><path d="M16 1H4a2 2 0 0 0-2 2v14h2V3h12V1zm3 4H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H8V7h11v14z"/></svg>复制</span>
          </div>
+      <p style="margin:14px 0 4px;padding:12px 16px;border-radius:14px;background:rgba(255,166,0,.12);border:1px solid rgba(255,166,0,.35);font-size:.92rem;line-height:1.6"><b>📱 手机浏览器下载提示：</b>由于蓝奏云的限制，在手机浏览器里打开下载页时，请先在浏览器菜单里选择<b>「电脑版网页 / 桌面版网站」</b>，再重新打开蓝奏云链接，即可正常下载。提取码仍是 <code>3luk</code>。</p>
        </div>
     </div>
     <div class="hero-art">
@@ -729,7 +730,7 @@ body{margin:0}
   <!-- 安装 -->
   <section id="install">
     <h2>安装</h2>
-<p class="sub">去 <a href="https://wwbnz.lanzouc.com/b00wo2f51g" style="color:var(--accent)">蓝奏云</a> 下，提取码 <code>3luk</code>（上面那张卡点一下就能复制）。两个包都在里面，随便挑。也可以走 <a href="https://github.com/ZPW38/wearbook/releases" style="color:var(--accent)">Releases</a>。</p>
+<p class="sub">去 <a href="https://wwbnz.lanzouc.com/b00wo2f51g" style="color:var(--accent)">蓝奏云</a> 下，提取码 <code>3luk</code>（上面那张卡点一下就能复制）。两个包都在里面，随便挑。 <b style="color:#b45309">手机浏览器如无法下载蓝奏云，请开启「电脑版网页」后重试。</b>也可以走 <a href="https://github.com/ZPW38/wearbook/releases" style="color:var(--accent)">Releases</a>。</p>
 
     <div class="warn">
       <b>⚠ 从旧版本升级：必须先卸载</b>
@@ -850,12 +851,17 @@ body{margin:0}
 
             </div>
 
-            <div class="promo-card" style="margin:24px 0;padding:18px 22px;border-radius:18px;background:rgba(0,137,123,.12);border:1px solid rgba(0,137,123,.35)">
-        <div style="font-size:.78rem;letter-spacing:.14em;color:#00897b;margin-bottom:6px">UPDATE VIDEO · 60s</div>
-        <b style="font-size:1.05rem">两天的更新，一次讲清：2.0.2 → 2.1.1</b>
-        <p style="margin:8px 0 10px;opacity:.8">10 个镜头：密钥续期 / 每组 25 章 / 发现页 / 阅读 / 阅读细节 / 书源自检 / 在线更新 / 书架 / 2.1.1 看图 M3 Expressive。</p>
-        <a href="https://github.com/ZPW38/wearbook/releases/download/v2.1.1/wearbook-2.0.2-to-2.1.1-update-60s.mp4" style="display:inline-block;padding:8px 18px;border-radius:999px;background:#00897b;color:#fff;text-decoration:none;font-weight:600">▶ 下载 60s 更新视频（约 12 MB）</a>
-      </div>
+<div class="log-item">
+  <div class="log-ver">v2.1.1 <span>两天更新汇总 · 验收发布</span></div>
+  <div class="log-body">
+    <p><b>TTS</b>：修「念完不自动翻页」——逐句循环结束后主动 goNext，插图页直接翻；兜底超时随语速换算。设置页新增「内置朗读语速」0.5–2.0 倍。</p>
+    <p><b>仿真翻页</b>：旧页铺不透明背景修文字重叠；新增弧形纸背、受光渐变与卷边高光，左右手镜像。</p>
+    <p><b>看图 Material 3 Expressive</b>：主题色胶囊工具条、圆形箭头按钮、弹簧缩放、颜色过渡与圆角错误卡。</p>
+    <p><b>两天更新</b>：密钥自动续期；每组 20/25/30 章；发现页榜单/热搜/分类与筛选；书源自检+备用正文接口+缓存清理；批量更新只补新章；下载预估；强制重下；书架四主题/真封面/排序筛选/网格切换；点图、跟手仿真翻页、护眼、字体导入、竖排。</p>
+    <p class="log-fixed">单测 183 项、lint、TTS+Lite release 全绿；真机 NOH-AN00 实装验证。</p>
+  </div>
+</div>
+
 <div class="log-item">
         <div class="log-ver">v2.0.3 <span>密钥自动续期 / 每组 25 章 / 发现页签 / 仿真翻页</span></div>
         <div class="log-body">
