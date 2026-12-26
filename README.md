@@ -203,10 +203,3 @@ gradle lintRelease           # 静态检查
 ---
 
 <sub>历史版本的修复记录见 [CHANGELOG.md](CHANGELOG.md) · 官网源码在 [docs/](docs/)</sub>
-
-
-## 更新视频（2.0.2 → 2.1.1，60 秒）
-
-[![腕上书 60 秒更新视频](docs/video-cover.jpg)](https://github.com/ZPW38/wearbook/releases/download/v2.1.1/wearbook-2.0.2-to-2.1.1-update-60s.mp4)
-
-直接下载：[wearbook-2.0.2-to-2.1.1-update-60s.mp4](https://github.com/ZPW38/wearbook/releases/download/v2.1.1/wearbook-2.0.2-to-2.1.1-update-60s.mp4) · 2.1.1 还修了 TTS 自动翻页、内置朗读语速独立调节、仿真翻页纸背折痕与看图 Material 3 Expressive 样式。
